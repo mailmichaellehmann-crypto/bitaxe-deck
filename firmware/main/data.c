@@ -996,22 +996,20 @@ static void parse_miner(miner_t *m, const cJSON *j)
 }
 
 // Diagnose bei „Keine Verbindung“: antwortet die Bitaxe wenigstens auf Ping? (höchstens einmal pro Minute)
+#include "esp_netif.h"
 #include "ping/ping_sock.h"
 #include "lwip/inet.h"
 static volatile int s_ping_ok;
 static int s_ping_last = -1; // Antworten beim letzten Ping (-1 = noch keiner)
 static void ping_ok_cb(esp_ping_handle_t h, void *a) { s_ping_ok++; }
 static void ping_end_cb(esp_ping_handle_t h, void *a) { xSemaphoreGive((SemaphoreHandle_t)a); }
-static void ping_diag(const char *host)
+// Ping an eine Adresse, Anzahl Antworten (von 3); -1 bei Fehler
+static int ping_count(const char *host)
 {
-    static int64_t last;
-    int64_t now = esp_timer_get_time();
-    if (last && now - last < 60 * 1000000LL) return;
-    last = now;
     ip_addr_t ip;
-    if (!ipaddr_aton(host, &ip)) return;
+    if (!ipaddr_aton(host, &ip)) return -1;
     SemaphoreHandle_t done = xSemaphoreCreateBinary();
-    if (!done) return;
+    if (!done) return -1;
     esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
     cfg.target_addr = ip;
     cfg.count = 3;
@@ -1020,16 +1018,35 @@ static void ping_diag(const char *host)
     esp_ping_callbacks_t cb = {.cb_args = done, .on_ping_success = ping_ok_cb, .on_ping_end = ping_end_cb};
     esp_ping_handle_t h;
     s_ping_ok = 0;
+    int r = -1;
     if (esp_ping_new_session(&cfg, &cb, &h) == ESP_OK) {
         esp_ping_start(h);
         xSemaphoreTake(done, pdMS_TO_TICKS(6000));
         esp_ping_stop(h);
         esp_ping_delete_session(h);
-        s_ping_last = s_ping_ok;
-        ESP_LOGW(TAG, "Bitaxe %s: Ping %d/3 Antworten%s", host, s_ping_ok,
-                 s_ping_ok ? " – erreichbar, aber der Webserver nimmt keine Verbindung an" : " – im WLAN nicht erreichbar");
+        r = s_ping_ok;
     }
     vSemaphoreDelete(done);
+    return r;
+}
+
+static void ping_diag(const char *host)
+{
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (last && now - last < 60 * 1000000LL) return;
+    last = now;
+    int r = ping_count(host);
+    if (r < 0) return;
+    s_ping_last = r;
+    // Vergleich: Router (Gateway) – zeigt, ob das Display überhaupt Geräte im Heimnetz erreicht
+    esp_netif_ip_info_t ii;
+    char gw[16] = "";
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (sta && esp_netif_get_ip_info(sta, &ii) == ESP_OK) snprintf(gw, sizeof(gw), IPSTR, IP2STR(&ii.gw));
+    int g = gw[0] ? ping_count(gw) : -1;
+    ESP_LOGW(TAG, "Bitaxe %s: Ping %d/3 Antworten%s (Router %s: %d/3)", host, r,
+             r ? " – erreichbar, aber der Webserver nimmt keine Verbindung an" : " – im WLAN nicht erreichbar", gw, g);
 }
 
 static void fetch_bitaxe(void)
