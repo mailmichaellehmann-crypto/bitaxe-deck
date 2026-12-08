@@ -2639,6 +2639,10 @@ static void check_price_alarm(double px)
 
 static lv_obj_t *s_cfg, *s_menu, *s_qr, *s_cfg_l1, *s_cfg_l2, *s_slider[2], *s_menu_tile[DECK_CARDS];
 static lv_obj_t *s_rot_val, *s_range_val, *s_upd_pill, *s_upd_lbl;
+static void open_wifi(bool from_portal);
+static void wifi_btn_cb(lv_event_t *e);
+static bool wf_open(void);
+static void wf_hide(void);
 
 // Update-Knopf oben rechts: „v1.4.2 · PRÜFEN“ sucht sofort, „UPDATE x →“ installiert
 static int s_upd_ask;                  // 0 = nichts, 1 = am Gerät angefragt, 2 = Suche läuft
@@ -2889,6 +2893,7 @@ static void slider_cb(lv_event_t *e)
 
 static void overlay_close(void)
 {
+    wf_hide();
     lv_obj_add_flag(s_cfg, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_menu, LV_OBJ_FLAG_HIDDEN);
 }
@@ -2901,7 +2906,7 @@ static void open_cfg(void)
     net_ip(ip, sizeof(ip));
     if (net_state() == NET_PORTAL) {
         snprintf(qr, sizeof(qr), "WIFI:T:WPA;S:%s;P:%s;;", DECK_AP_SSID, DECK_AP_PASS);
-        snprintf(b, sizeof(b), "WLAN %s · Passwort %s", DECK_AP_SSID, DECK_AP_PASS);
+        snprintf(b, sizeof(b), "WLAN %s, PW %s", DECK_AP_SSID, DECK_AP_PASS);
         lv_label_set_text(s_cfg_l1, b);
         lv_label_set_text(s_cfg_l2, "Dann 192.168.4.1 öffnen →");
     } else {
@@ -3102,7 +3107,11 @@ static void bottom_bar(lv_obj_t *p, int si, bool gear)
     cap(p, W, "HELLIGKEIT", 'l', 70, H - 32);
     lv_obj_t *sl = lv_slider_create(p);
     lv_obj_set_pos(sl, 70, H - 22);
-    lv_obj_set_size(sl, W - 70 - 70, 4);
+    lv_obj_set_size(sl, W - 70 - 70 - (gear ? 0 : 44), 4);
+    if (!gear) { // Einstellungen: WLAN am Display wählen
+        lv_obj_t *wb = round_btn(p, W - MX - 34 - 44, H - 46, 34, LV_SYMBOL_WIFI, &font_m16);
+        lv_obj_add_event_cb(wb, wifi_btn_cb, LV_EVENT_CLICKED, NULL);
+    }
     lv_slider_set_range(sl, 5, 100);
     lv_slider_set_value(sl, g_settings.brightness, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(sl, C_LINE, LV_PART_MAIN);
@@ -3203,11 +3212,404 @@ static void build_overlays(void)
     lv_obj_add_flag(s_menu, LV_OBJ_FLAG_HIDDEN);
 }
 
+// ------------------------------------------------------------------ WLAN am Display wählen
+// Liste der Netze in Reichweite (stärkstes zuerst, Signal als Balken); Tippen öffnet die Passwortseite mit
+// eigener Tastatur (QWERTZ, große Tasten). „Verbinden“ speichert und startet neu. Klappt die Verbindung nicht,
+// öffnet sich nach etwa einer halben Minute das Setup und damit diese Auswahl wieder.
+#define WF_MAX 20
+#define WF_ROW_H 46
+#define WF_LIST_Y 108
+#define WF_LIST_H (H - 58 - WF_LIST_Y)
+#define WF_KB_Y 236
+#define KB_SHIFT "\xEF\x81\xA2" // Pfeil nach oben (U+F062)
+#define KB_SPACE "Leertaste"
+static struct {
+    lv_obj_t *scr, *list_pg, *list, *status, *scan_btn;
+    lv_obj_t *pw_pg, *pw_cap, *pw_ssid, *ta, *kb, *show_lbl, *msg, *busy, *busy_ssid;
+    net_ap_t ap[WF_MAX];
+    int n, gen, mode;
+    bool manual, show, auto_open;
+    char ssid[33];
+} WF;
+
+static bool wf_open(void) { return WF.scr && !lv_obj_has_flag(WF.scr, LV_OBJ_FLAG_HIDDEN); }
+static void wf_hide(void) { if (WF.scr) lv_obj_add_flag(WF.scr, LV_OBJ_FLAG_HIDDEN); }
+
+// Signalbalken (4 Stufen) rechtsbündig bis x, Unterkante y
+static void wf_bars(lv_obj_t *p, int x, int y, int rssi, lv_color_t on)
+{
+    int lvl = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1;
+    for (int i = 0; i < 4; i++) {
+        int h = 5 + i * 3;
+        lv_obj_t *b = rect(p, x - (4 - i) * 6 + 2, y - h, 4, h, i < lvl ? on : C_LINE2);
+        lv_obj_set_style_radius(b, 1, 0);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    }
+}
+
+static void wf_status(void)
+{
+    char b[64];
+    if (net_scan_busy()) snprintf(b, sizeof(b), "Suche läuft …");
+    else if (!WF.n) snprintf(b, sizeof(b), "Keine Netze gefunden – neu suchen");
+    else snprintf(b, sizeof(b), "%d %s in Reichweite", WF.n, WF.n == 1 ? "Netz" : "Netze");
+    if (strcmp(lv_label_get_text(WF.status), b)) lv_label_set_text(WF.status, b);
+    lv_obj_set_style_opa(WF.scan_btn, net_scan_busy() ? LV_OPA_40 : LV_OPA_COVER, 0);
+}
+
+static void wf_pw_page(const char *ssid, bool manual);
+static void wf_row_cb(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 0) wf_pw_page("", true);
+    else if (i < WF.n) wf_pw_page(WF.ap[i].ssid, false);
+}
+
+// Liste aus WF.ap neu aufbauen
+static void wf_fill(void)
+{
+    lv_obj_clean(WF.list);
+    const int rw = W - 2 * MX;
+    bool connected = net_state() == NET_CONNECTED;
+    for (int i = 0; i <= WF.n; i++) {
+        lv_obj_t *r = panel(WF.list, 0, i * WF_ROW_H, rw, WF_ROW_H - 6);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(r, lv_color_hex(0x161616), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(r, wf_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(i < WF.n ? i : -1));
+        if (i == WF.n) { // freie Eingabe (verstecktes Netz)
+            txt(r, rw, &font_g20, C_TEXT2, "Anderes Netzwerk", 'l', 14, 27);
+            txt(r, rw, &font_m16, C_TEXT3, "\xE2\x86\x92", 'r', rw - 14, 26);
+            break;
+        }
+        bool cur = connected && !strcmp(WF.ap[i].ssid, g_settings.wifi_ssid);
+        lv_obj_t *l = txt(r, rw, &font_g20, cur ? C_PINK : C_TEXT, WF.ap[i].ssid, 'l', 14, 27);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(l, rw - 14 - (cur ? 70 : 46), font_g20.line_height); // einzeilig, lange Namen mit „…“
+        if (cur) txt(r, rw, &font_m16, C_PINK, LV_SYMBOL_OK, 'r', rw - 14 - 30, 26);
+        wf_bars(r, rw - 12, 28, WF.ap[i].rssi, cur ? C_PINK : C_TEXT);
+    }
+    lv_obj_scroll_to_y(WF.list, 0, LV_ANIM_OFF);
+    wf_status();
+}
+
+static void wf_load(void)
+{
+    WF.n = net_scan_list(WF.ap, WF_MAX);
+    WF.gen = net_scan_gen();
+    wf_fill();
+}
+
+static void wf_scan_cb(lv_event_t *e)
+{
+    net_scan_start();
+    wf_status();
+}
+
+static void wf_list_page(void)
+{
+    lv_obj_add_flag(WF.pw_pg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(WF.list_pg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void open_wifi(bool from_portal)
+{
+    WF.auto_open = from_portal;
+    lv_obj_add_flag(s_cfg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_menu, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(WF.busy, LV_OBJ_FLAG_HIDDEN);
+    wf_list_page();
+    lv_obj_clear_flag(WF.scr, LV_OBJ_FLAG_HIDDEN);
+    wf_load();
+    // im Setup-Modus die Liste vom Start nehmen (eine neue Suche stört kurz das Setup-WLAN fürs Handy)
+    if (net_state() != NET_PORTAL || !WF.n) net_scan_start();
+    wf_status();
+}
+
+static void wf_to_cfg_cb(lv_event_t *e)
+{
+    lv_obj_add_flag(WF.scr, LV_OBJ_FLAG_HIDDEN);
+    open_cfg();
+}
+
+static void wifi_btn_cb(lv_event_t *e) { open_wifi(false); }
+
+// Tastatur: Kleinbuchstaben, Großbuchstaben (einmal), Zahlen, Zeichen
+static const char *KB_LOW[] = {"q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "\n",
+                               " ", "a", "s", "d", "f", "g", "h", "j", "k", "l", " ", "\n",
+                               KB_SHIFT, "y", "x", "c", "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n",
+                               "123", KB_SPACE, LV_SYMBOL_OK, ""};
+static const char *KB_UP[] = {"Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "\n",
+                              " ", "A", "S", "D", "F", "G", "H", "J", "K", "L", " ", "\n",
+                              KB_SHIFT, "Y", "X", "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n",
+                              "123", KB_SPACE, LV_SYMBOL_OK, ""};
+static const char *KB_NUM[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+                               "-", "/", ":", ";", "(", ")", "$", "&", "@", "\"", "\n",
+                               "#+=", ".", ",", "?", "!", "'", "_", "*", LV_SYMBOL_BACKSPACE, "\n",
+                               "abc", KB_SPACE, LV_SYMBOL_OK, ""};
+static const char *KB_SYM[] = {"[", "]", "{", "}", "#", "%", "^", "*", "+", "=", "\n",
+                               "_", "\\", "|", "~", "<", ">", "`", "'", "\"", "$", "\n",
+                               "123", ".", ",", "?", "!", "@", "&", "-", LV_SYMBOL_BACKSPACE, "\n",
+                               "abc", KB_SPACE, LV_SYMBOL_OK, ""};
+#define K1 2
+#define KH (LV_BTNMATRIX_CTRL_HIDDEN | 1)
+#define KF (LV_BTNMATRIX_CTRL_NO_REPEAT | LV_BTNMATRIX_CTRL_CLICK_TRIG)
+static const lv_btnmatrix_ctrl_t KB_CTRL_LET[] = {K1, K1, K1, K1, K1, K1, K1, K1, K1, K1,
+                                                  KH, K1, K1, K1, K1, K1, K1, K1, K1, K1, KH,
+                                                  KF | 3, K1, K1, K1, K1, K1, K1, K1, 3,
+                                                  KF | 4, 10, KF | LV_BTNMATRIX_CTRL_CHECKED | 6};
+static const lv_btnmatrix_ctrl_t KB_CTRL_UP[] = {K1, K1, K1, K1, K1, K1, K1, K1, K1, K1,
+                                                 KH, K1, K1, K1, K1, K1, K1, K1, K1, K1, KH,
+                                                 KF | LV_BTNMATRIX_CTRL_CHECKED | 3, K1, K1, K1, K1, K1, K1, K1, 3,
+                                                 KF | 4, 10, KF | LV_BTNMATRIX_CTRL_CHECKED | 6};
+static const lv_btnmatrix_ctrl_t KB_CTRL_NUM[] = {K1, K1, K1, K1, K1, K1, K1, K1, K1, K1,
+                                                  K1, K1, K1, K1, K1, K1, K1, K1, K1, K1,
+                                                  KF | 3, K1, K1, K1, K1, K1, K1, K1, 3,
+                                                  KF | 4, 10, KF | LV_BTNMATRIX_CTRL_CHECKED | 6};
+
+static void wf_kb_mode(int mode)
+{
+    WF.mode = mode;
+    lv_keyboard_set_mode(WF.kb, mode);
+}
+
+static void wf_msg(const char *s, bool err)
+{
+    lv_label_set_text(WF.msg, s);
+    lv_obj_set_style_text_color(WF.msg, err ? C_DOWN : C_TEXT2, 0);
+}
+
+static void wf_hint(void)
+{
+    if (WF.manual && !WF.ssid[0]) wf_msg("Name des Netzes, Groß-/Kleinschreibung beachten", false);
+    else wf_msg("Offenes Netz: leer lassen", false);
+}
+
+static void wf_submit(void)
+{
+    const char *t = lv_textarea_get_text(WF.ta);
+    if (WF.manual && !WF.ssid[0]) { // Schritt 1: Name
+        if (!t[0]) { wf_msg("Bitte den Namen des Netzes eingeben", true); return; }
+        char name[33];
+        strlcpy(name, t, sizeof(name));
+        wf_pw_page(name, false);
+        WF.manual = true;
+        return;
+    }
+    size_t n = strlen(t);
+    if (n && n < 8) { wf_msg("Mindestens 8 Zeichen", true); return; }
+    lv_label_set_text(WF.busy_ssid, WF.ssid);
+    lv_obj_clear_flag(WF.busy, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(WF.busy);
+    net_wifi_save_restart(WF.ssid, t);
+}
+
+static void wf_kb_cb(lv_event_t *e)
+{
+    lv_obj_t *kb = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(kb);
+    if (id == LV_BTNMATRIX_BTN_NONE) return;
+    const char *t = lv_btnmatrix_get_btn_text(kb, id);
+    if (!t || !t[0] || !strcmp(t, " ")) return; // unsichtbare Platzhalter
+    if (!strcmp(t, KB_SHIFT)) { wf_kb_mode(WF.mode == LV_KEYBOARD_MODE_TEXT_UPPER ? LV_KEYBOARD_MODE_TEXT_LOWER : LV_KEYBOARD_MODE_TEXT_UPPER); return; }
+    if (!strcmp(t, "123")) { wf_kb_mode(LV_KEYBOARD_MODE_SPECIAL); return; }
+    if (!strcmp(t, "#+=")) { wf_kb_mode(LV_KEYBOARD_MODE_USER_1); return; }
+    if (!strcmp(t, "abc")) { wf_kb_mode(LV_KEYBOARD_MODE_TEXT_LOWER); return; }
+    if (!strcmp(t, LV_SYMBOL_OK)) { wf_submit(); return; }
+    if (!strcmp(t, LV_SYMBOL_BACKSPACE)) lv_textarea_del_char(WF.ta);
+    else lv_textarea_add_text(WF.ta, strcmp(t, KB_SPACE) ? t : " ");
+    wf_hint();
+    if (WF.mode == LV_KEYBOARD_MODE_TEXT_UPPER && strcmp(t, LV_SYMBOL_BACKSPACE)) wf_kb_mode(LV_KEYBOARD_MODE_TEXT_LOWER);
+}
+
+static void wf_show_set(bool show)
+{
+    WF.show = show;
+    lv_textarea_set_password_mode(WF.ta, !show && !(WF.manual && !WF.ssid[0]));
+    lv_label_set_text(WF.show_lbl, show ? "VERBERGEN" : "ZEIGEN");
+}
+
+static void wf_show_cb(lv_event_t *e) { wf_show_set(!WF.show); }
+
+static void wf_back_cb(lv_event_t *e)
+{
+    if (WF.manual && WF.ssid[0]) { wf_pw_page("", true); return; } // zurück zur Eingabe des Namens
+    wf_list_page();
+}
+
+// Passwortseite (bzw. bei „Anderes Netzwerk“ zuerst die Eingabe des Namens)
+static void wf_pw_page(const char *ssid, bool manual)
+{
+    WF.manual = manual;
+    strlcpy(WF.ssid, ssid, sizeof(WF.ssid));
+    bool name = manual && !ssid[0];
+    lv_label_set_text(WF.pw_cap, name ? "ANDERES NETZWERK" : "PASSWORT FÜR");
+    lv_label_set_text(WF.pw_ssid, name ? "Name eingeben" : ssid);
+    lv_textarea_set_text(WF.ta, "");
+    lv_textarea_set_max_length(WF.ta, name ? 32 : 63);
+    lv_textarea_set_placeholder_text(WF.ta, name ? "Netzwerkname" : "Passwort");
+    wf_show_set(false);
+    if (name) lv_obj_add_flag(lv_obj_get_parent(WF.show_lbl), LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(lv_obj_get_parent(WF.show_lbl), LV_OBJ_FLAG_HIDDEN);
+    wf_kb_mode(LV_KEYBOARD_MODE_TEXT_LOWER);
+    wf_hint();
+    lv_obj_add_flag(WF.list_pg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(WF.pw_pg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void build_wifi(void)
+{
+    WF.scr = rect(lv_scr_act(), 0, 0, W, H, C_BG);
+    lv_obj_add_flag(WF.scr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(WF.scr, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    // Seite 1: Liste
+    WF.list_pg = rect(WF.scr, 0, 0, W, H, C_BG);
+    lv_obj_clear_flag(WF.list_pg, LV_OBJ_FLAG_CLICKABLE);
+    cap(WF.list_pg, W, "WLAN", 'l', MX, 30);
+    txt(WF.list_pg, W, &font_g26, C_TEXT, "Netz wählen", 'l', MX, 66);
+    WF.status = txt(WF.list_pg, W, &font_m12, C_TEXT2, "", 'l', MX, 92);
+    WF.scan_btn = round_btn(WF.list_pg, W - MX - 34, 38, 34, LV_SYMBOL_REFRESH, &font_m16);
+    lv_obj_add_event_cb(WF.scan_btn, wf_scan_cb, LV_EVENT_CLICKED, NULL);
+    WF.list = lv_obj_create(WF.list_pg);
+    lv_obj_remove_style_all(WF.list);
+    lv_obj_set_pos(WF.list, MX, WF_LIST_Y);
+    lv_obj_set_size(WF.list, W - 2 * MX, WF_LIST_H);
+    lv_obj_set_scroll_dir(WF.list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(WF.list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_t *hint = txt(WF.list_pg, W, &font_m12, C_TEXT3, "Per Handy: " LV_SYMBOL_CLOSE " und QR-Code scannen", 'l', MX, H - 24);
+    (void)hint;
+    lv_obj_t *x = round_btn(WF.list_pg, W - MX - 34, H - 46, 34, LV_SYMBOL_CLOSE, &font_m16);
+    lv_obj_add_event_cb(x, wf_to_cfg_cb, LV_EVENT_CLICKED, NULL);
+
+    // Seite 2: Passwort mit Tastatur
+    WF.pw_pg = rect(WF.scr, 0, 0, W, H, C_BG);
+    lv_obj_clear_flag(WF.pw_pg, LV_OBJ_FLAG_CLICKABLE);
+    WF.pw_cap = cap(WF.pw_pg, W, "", 'l', MX, 30);
+    WF.pw_ssid = txt(WF.pw_pg, W, &font_g26, C_TEXT, "", 'l', MX, 66);
+    lv_label_set_long_mode(WF.pw_ssid, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(WF.pw_ssid, W - 2 * MX - 44, font_g26.line_height);
+    lv_obj_t *bk = round_btn(WF.pw_pg, W - MX - 34, 12, 34, LV_SYMBOL_CLOSE, &font_m16);
+    lv_obj_add_event_cb(bk, wf_back_cb, LV_EVENT_CLICKED, NULL);
+
+    WF.ta = lv_textarea_create(WF.pw_pg);
+    lv_obj_remove_style_all(WF.ta);
+    lv_obj_set_pos(WF.ta, MX, 86);
+    lv_obj_set_size(WF.ta, W - 2 * MX, 50);
+    lv_textarea_set_one_line(WF.ta, true);
+    lv_obj_set_style_bg_opa(WF.ta, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(WF.ta, C_PANEL, 0);
+    lv_obj_set_style_radius(WF.ta, 10, 0);
+    lv_obj_set_style_border_width(WF.ta, 1, 0);
+    lv_obj_set_style_border_color(WF.ta, C_PINK, 0);
+    lv_obj_set_style_text_font(WF.ta, &font_m16, 0);
+    lv_obj_set_style_text_color(WF.ta, C_TEXT, 0);
+    lv_obj_set_style_pad_hor(WF.ta, 14, 0);
+    lv_obj_set_style_pad_ver(WF.ta, (50 - font_m16.line_height) / 2, 0);
+    lv_obj_set_style_text_color(WF.ta, C_TEXT3, LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_border_side(WF.ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_border_width(WF.ta, 2, LV_PART_CURSOR);
+    lv_obj_set_style_border_color(WF.ta, C_PINK, LV_PART_CURSOR);
+    lv_obj_set_style_border_opa(WF.ta, LV_OPA_COVER, LV_PART_CURSOR);
+    lv_obj_set_style_anim_time(WF.ta, 500, LV_PART_CURSOR);
+    lv_textarea_set_password_bullet(WF.ta, "\xE2\x80\xA2");
+    lv_textarea_set_password_show_time(WF.ta, 0);
+    lv_obj_clear_flag(WF.ta, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+
+    WF.msg = txt(WF.pw_pg, W, &font_m12, C_TEXT2, "", 'l', MX, 164);
+    lv_label_set_long_mode(WF.msg, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(WF.msg, W - 2 * MX - 104, font_m12.line_height);
+    lv_obj_t *sp = pill(WF.pw_pg, W - MX - 96, 146, 96, 28, "", &WF.show_lbl);
+    lv_obj_set_style_text_font(WF.show_lbl, &font_m12, 0);
+    lv_obj_set_style_text_letter_space(WF.show_lbl, 1, 0);
+    lv_obj_align(WF.show_lbl, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_event_cb(sp, wf_show_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *h2 = txt(WF.pw_pg, W, &font_m12, C_TEXT3, LV_SYMBOL_OK " verbindet, das Display startet neu.", 'l', MX, 208);
+    lv_obj_set_style_text_font(h2, &font_m12, 0);
+
+    WF.kb = lv_keyboard_create(WF.pw_pg);
+    lv_obj_remove_event_cb(WF.kb, lv_keyboard_def_event_cb);
+    lv_obj_add_event_cb(WF.kb, wf_kb_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_remove_style_all(WF.kb);
+    lv_obj_set_pos(WF.kb, 0, WF_KB_Y);
+    lv_obj_set_size(WF.kb, W, H - WF_KB_Y);
+    lv_obj_set_style_bg_opa(WF.kb, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(WF.kb, C_BG, 0);
+    lv_obj_set_style_pad_hor(WF.kb, 6, 0);
+    lv_obj_set_style_pad_ver(WF.kb, 6, 0);
+    lv_obj_set_style_pad_row(WF.kb, 7, 0);
+    lv_obj_set_style_pad_column(WF.kb, 5, 0);
+    lv_obj_set_style_bg_opa(WF.kb, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(WF.kb, lv_color_hex(0x1C1C1C), LV_PART_ITEMS);
+    lv_obj_set_style_radius(WF.kb, 7, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(WF.kb, &font_m16, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(WF.kb, C_TEXT, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(WF.kb, C_PINK, LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(WF.kb, C_BG, LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(WF.kb, C_PINK, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(WF.kb, C_BG, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_keyboard_set_map(WF.kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_LOW, KB_CTRL_LET);
+    lv_keyboard_set_map(WF.kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_UP, KB_CTRL_UP);
+    lv_keyboard_set_map(WF.kb, LV_KEYBOARD_MODE_SPECIAL, KB_NUM, KB_CTRL_NUM);
+    lv_keyboard_set_map(WF.kb, LV_KEYBOARD_MODE_USER_1, KB_SYM, KB_CTRL_NUM);
+    wf_kb_mode(LV_KEYBOARD_MODE_TEXT_LOWER);
+
+    // Verbinden: Hinweis bis zum Neustart
+    WF.busy = rect(WF.scr, 0, 0, W, H, C_BG);
+    cap(WF.busy, W, "WLAN", 'l', MX, 30);
+    txt(WF.busy, W, &font_g26, C_TEXT, "Verbinde …", 'l', MX, 172);
+    WF.busy_ssid = txt(WF.busy, W, &font_g20, C_PINK, "", 'l', MX, 208);
+    lv_label_set_long_mode(WF.busy_ssid, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(WF.busy_ssid, W - 2 * MX, font_g20.line_height);
+    lv_obj_t *bh = txt(WF.busy, W, &font_m14, C_TEXT2,
+                       "Das Display startet neu und verbindet sich. Passt das Passwort nicht, erscheint die Auswahl "
+                       "nach etwa einer halben Minute wieder.", 'l', MX, 252);
+    lv_label_set_long_mode(bh, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(bh, W - 2 * MX);
+    lv_obj_add_flag(WF.busy, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(WF.pw_pg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(WF.scr, LV_OBJ_FLAG_HIDDEN);
+}
+
+// im Takt der Oberfläche: neue Suchergebnisse übernehmen
+static void wifi_tick(void)
+{
+    if (!wf_open()) return;
+    if (net_scan_gen() != WF.gen && !lv_obj_has_flag(WF.pw_pg, LV_OBJ_FLAG_HIDDEN)) WF.gen = net_scan_gen(); // nicht beim Tippen umbauen
+    if (net_scan_gen() != WF.gen) wf_load();
+    else wf_status();
+}
+
+#ifdef CONFIG_DECK_SNAPSHOT
+// Testhilfe: Liste mit Beispielnetzen bzw. Passwortseite mit eingetipptem Passwort
+static void wifi_test(int step)
+{
+    static const struct { const char *s; int r; } demo[] = {
+        {"FRITZ!Box 7590 KL", -48}, {"Vodafone-5G-A7F2", -61}, {"Magenta_Gast", -68},
+        {"Satoshis Nakamoto Netzwerk im Erdgeschoss", -72}, {"o2-WLAN42", -79}, {"DIRECT-HP-Drucker", -84}, {"Nachbar", -88}};
+    lv_obj_add_flag(s_cfg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(WF.scr, LV_OBJ_FLAG_HIDDEN);
+    if (step == 0) {
+        WF.n = sizeof(demo) / sizeof(demo[0]);
+        for (int i = 0; i < WF.n; i++) {
+            strlcpy(WF.ap[i].ssid, demo[i].s, sizeof(WF.ap[i].ssid));
+            WF.ap[i].rssi = demo[i].r;
+        }
+        WF.gen = net_scan_gen();
+        wf_list_page();
+        wf_fill();
+    } else if (step == 1) {
+        wf_pw_page(demo[0].s, false);
+        lv_textarea_set_text(WF.ta, "satoshi21");
+        wf_kb_mode(LV_KEYBOARD_MODE_TEXT_UPPER);
+    } else lv_obj_add_flag(WF.scr, LV_OBJ_FLAG_HIDDEN);
+}
+#endif
+
 // Seitenwechsel und Nachtmodus
 static void auto_tick(void)
 {
     uint32_t idle = lv_disp_get_inactive_time(NULL);
-    bool overlay = !lv_obj_has_flag(s_cfg, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(s_menu, LV_OBJ_FLAG_HIDDEN);
+    bool overlay = !lv_obj_has_flag(s_cfg, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(s_menu, LV_OBJ_FLAG_HIDDEN) || wf_open();
     static int64_t last_rot = 0;
     int64_t now = esp_timer_get_time() / 1000;
     if (s_booting) last_rot = now; // erste Karte nach dem Boot-Screen voll stehen lassen
@@ -3236,7 +3638,7 @@ static void auto_tick(void)
 
 // ------------------------------------------------------------------ Regie, Alter der Daten, Akzentfarbe, Einstellungen im Betrieb
 
-static bool overlay_open(void) { return !lv_obj_has_flag(s_cfg, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(s_menu, LV_OBJ_FLAG_HIDDEN); }
+static bool overlay_open(void) { return !lv_obj_has_flag(s_cfg, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(s_menu, LV_OBJ_FLAG_HIDDEN) || wf_open(); }
 
 // Kleine Pille über den Karten: unten der Anlass der Regie, oben das Alter der Daten. Lässt Berührungen durch.
 // Liegt auf dem Bildschirm selbst (nach den Karten und Einstellungen angelegt, also darüber), damit sie auch
@@ -3451,9 +3853,15 @@ static void ui_timer_cb(lv_timer_t *t)
     static bool portal_shown = false;
     if (!portal_shown && net_state() == NET_PORTAL) {
         portal_shown = true;
-        open_cfg();
+        open_wifi(true); // Netz gleich am Display wählen (per Handy: Einstellungen)
     }
     if (portal_shown && net_state() == NET_CONNECTED && !lv_obj_has_flag(s_cfg, LV_OBJ_FLAG_HIDDEN) && ticks % 4 == 0) open_cfg();
+    // wieder verbunden, während die Auswahl von selbst offen ist und niemand tippt: schließen
+    if (WF.auto_open && wf_open() && net_state() == NET_CONNECTED && lv_obj_has_flag(WF.pw_pg, LV_OBJ_FLAG_HIDDEN)) {
+        WF.auto_open = false;
+        wf_hide();
+    }
+    wifi_tick();
     ticks++;
 }
 
@@ -3539,7 +3947,7 @@ static void bench_cb(lv_timer_t *t)
     static const int ld_at[2] = {450, 1300};         // Uhr: Aufnahmen während und nach dem Wechsel (ms)
     static const double tr_chg[2] = {2.34, -1.45};   // Uhr mit Trend rauf / runter
     ticks++;
-    if (idx >= N_TILES + 3 + 4 + NIGHT_COLORS + 2 + 2 + 3) return;
+    if (idx >= N_TILES + 3 + 4 + NIGHT_COLORS + 2 + 2 + 5) return;
     if (idx < 0) {
         deck_data_t *d = data_get();
         bool ready = d->price_ok && d->net_ok && d->chart_ok;
@@ -3562,10 +3970,13 @@ static void bench_cb(lv_timer_t *t)
                     car_jump(0, false);
                     regie_hit_t h = {RG_PRICE, "KURS +1,2 % IN 15 MIN"};
                     regie_show(&h);
-                } else {
+                } else if (q == 2) {
                     accent_apply(g_settings.accent);
                     s_rg_until = 1;
                     s_stale_test = "VOR 12 MIN";
+                } else { // WLAN am Display: Liste, Passwort mit Tastatur
+                    s_stale_test = NULL;
+                    wifi_test(q - 3);
                 }
                 return;
             }
@@ -3618,6 +4029,7 @@ static void bench_cb(lv_timer_t *t)
             : k >= 4                    ? 50 + k - 4
             : k >= 0                    ? 30 + k
                                         : idx;
+        if (sid >= 83) lay_check(WF.scr, sid);
         if (idx < N_TILES) lay_check(s_card[idx], sid);
         else if (idx <= N_TILES + 1) lay_check(idx == N_TILES ? s_cfg : s_menu, sid);
         snap = snap_take(lv_scr_act());
@@ -3904,6 +4316,8 @@ static void build_boot(void)
         lv_obj_set_style_radius(BS.row_d[i], 1, 0);
         cap(BS.scr, W, names[i], 'l', MX + 14, y);
         BS.row_v[i] = txt(BS.scr, W, &font_m12, C_TEXT3, "", 'l', MX + 90, y);
+        lv_obj_set_size(BS.row_v[i], W - 2 * MX - 90, font_m12.line_height); // lange Netz- oder Hostnamen enden mit „…“
+        lv_label_set_long_mode(BS.row_v[i], LV_LABEL_LONG_DOT);
     }
     for (int i = 0; i < 55; i++) {
         BS.cells[i] = rect(BS.scr, MX + (i % 28) * 10, 438 + (i / 28) * 10, 8, 4, C_LINE); // zwei Reihen
@@ -3953,6 +4367,7 @@ void ui_init(void)
     int first = g_settings.card_order[0]; // erste Karte der Reihenfolge
     car_jump(card_on(first) ? first : card_step(first, 1), false);
     build_overlays();
+    build_wifi();
     toast_create();
     s_rg = pill_create(&s_rg_lbl, C_PINK, C_PINK);
     s_stale = pill_create(&s_stale_lbl, C_DOWN, C_LINE2);

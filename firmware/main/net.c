@@ -22,6 +22,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "data.h"
 #include "mdns.h"
@@ -36,11 +37,14 @@ static volatile net_state_t s_state = NET_CONNECTING;
 static esp_netif_t *s_sta, *s_ap;
 static char s_ip[16] = "";
 static bool s_portal_on = false;
-static esp_timer_handle_t s_fallback_timer;
+static esp_timer_handle_t s_fallback_timer, s_reconnect_timer;
 #define SCAN_MAX 20
 static struct { char ssid[33]; int8_t rssi; } s_scan[SCAN_MAX]; // gefundene Netze, stärkstes zuerst
 static int s_scan_n;
-static void scan_networks(void);
+static SemaphoreHandle_t s_scan_mx;   // Suche und Lesen der Liste (Browser-Seite und Display)
+static volatile bool s_scan_busy;     // Suche am Display läuft
+static volatile int s_scan_gen;       // zählt fertige Suchen
+static bool scan_networks(void);
 static bool authed(httpd_req_t *req);
 static esp_err_t login_page(httpd_req_t *req, const char *msg);
 
@@ -595,9 +599,10 @@ static esp_err_t scan_get(httpd_req_t *req)
         httpd_resp_set_status(req, "401 Unauthorized");
         return httpd_resp_sendstr(req, "[]");
     }
-    if (!s_portal_on) scan_networks();
+    if (!s_portal_on && !s_scan_busy) scan_networks();
     char *out = malloc(2600);
     if (!out) return httpd_resp_send_500(req);
+    xSemaphoreTake(s_scan_mx, portMAX_DELAY);
     int o = snprintf(out, 2600, "[");
     for (int i = 0; i < s_scan_n && o < 2400; i++) {
         o += snprintf(out + o, 2600 - o, "%s{\"s\":\"", i ? "," : "");
@@ -608,6 +613,7 @@ static esp_err_t scan_get(httpd_req_t *req)
         o += snprintf(out + o, 2600 - o, "\",\"r\":%d}", s_scan[i].rssi);
     }
     snprintf(out + o, 2600 - o, "]");
+    xSemaphoreGive(s_scan_mx);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr(req, out);
@@ -655,14 +661,16 @@ static void start_http(void)
 
 // ------------------------------------------------------------------ WLAN
 
-static void scan_networks(void)
+// Netze in Reichweite suchen (blockiert etwa 2–3 s); false, wenn das WLAN gerade keine Suche zulässt
+static bool scan_networks(void)
 {
     wifi_scan_config_t sc = {.show_hidden = false};
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return;
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return false;
     uint16_t n = SCAN_MAX;
     wifi_ap_record_t *recs = malloc(sizeof(wifi_ap_record_t) * SCAN_MAX);
-    if (!recs) { esp_wifi_clear_ap_list(); return; }
+    if (!recs) { esp_wifi_clear_ap_list(); return false; }
     esp_wifi_scan_get_ap_records(&n, recs);
+    xSemaphoreTake(s_scan_mx, portMAX_DELAY);
     int k = 0;
     for (int i = 0; i < n; i++) { // ohne leere Namen und doppelte (Repeater), stärkstes zuerst
         if (!recs[i].ssid[0]) continue;
@@ -683,6 +691,63 @@ static void scan_networks(void)
             s_scan[j - 1] = t;
         }
     s_scan_n = k;
+    xSemaphoreGive(s_scan_mx);
+    return true;
+}
+
+// Suche für das Display im Hintergrund. Versucht es mehrmals; hängt das WLAN im Verbindungsversuch fest,
+// wird der kurz unterbrochen und danach wieder aufgenommen.
+static void scan_task(void *arg)
+{
+    bool ok = false, paused = false;
+    for (int i = 0; i < 4 && !ok; i++) {
+        ok = scan_networks();
+        if (!ok) {
+            if (i == 1 && s_state != NET_CONNECTED) {
+                esp_timer_stop(s_reconnect_timer);
+                esp_wifi_disconnect();
+                paused = true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(800));
+        }
+    }
+    if (paused && settings_has_wifi()) esp_wifi_connect();
+    s_scan_gen++;
+    s_scan_busy = false;
+    vTaskDelete(NULL);
+}
+
+void net_scan_start(void)
+{
+    if (s_scan_busy) return;
+    s_scan_busy = true;
+    if (xTaskCreate(scan_task, "scan", 4096, NULL, 3, NULL) != pdPASS) s_scan_busy = false;
+}
+
+bool net_scan_busy(void) { return s_scan_busy; }
+int net_scan_gen(void) { return s_scan_gen; }
+
+int net_scan_list(net_ap_t *out, int max)
+{
+    xSemaphoreTake(s_scan_mx, portMAX_DELAY);
+    int n = s_scan_n < max ? s_scan_n : max;
+    for (int i = 0; i < n; i++) {
+        strlcpy(out[i].ssid, s_scan[i].ssid, sizeof(out[i].ssid));
+        out[i].rssi = s_scan[i].rssi;
+    }
+    xSemaphoreGive(s_scan_mx);
+    return n;
+}
+
+void net_wifi_save_restart(const char *ssid, const char *pass)
+{
+    strlcpy(g_settings.wifi_ssid, ssid, sizeof(g_settings.wifi_ssid));
+    strlcpy(g_settings.wifi_pass, pass, sizeof(g_settings.wifi_pass));
+    settings_save();
+    ESP_LOGI(TAG, "WLAN am Display geändert, Neustart");
+    const esp_timer_create_args_t a = {.callback = restart_cb, .name = "restart"};
+    esp_timer_handle_t t;
+    if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_once(t, 1800 * 1000);
 }
 
 static void start_portal(void)
@@ -699,6 +764,10 @@ static void start_portal(void)
     ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     scan_networks();
+    bool seen = false;
+    for (int i = 0; i < s_scan_n; i++) seen |= !strcmp(s_scan[i].ssid, g_settings.wifi_ssid);
+    ESP_LOGW(TAG, "gespeichertes WLAN (%d Zeichen, Passwort %d Zeichen) %s", (int)strlen(g_settings.wifi_ssid),
+             (int)strlen(g_settings.wifi_pass), seen ? "ist in Reichweite" : "nicht in der Liste");
     if (s_state != NET_CONNECTED) s_state = NET_PORTAL;
     ESP_LOGI(TAG, "Setup-Portal aktiv: WLAN '%s', http://192.168.4.1", DECK_AP_SSID);
 }
@@ -714,7 +783,6 @@ static void fallback_cb(void *arg)
     if (s_state != NET_CONNECTED) xTaskCreate(portal_task, "portal", 6144, NULL, 3, NULL);
 }
 
-static esp_timer_handle_t s_reconnect_timer;
 static void reconnect_cb(void *arg) { esp_wifi_connect(); }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -722,6 +790,12 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         if (settings_has_wifi()) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        static int last_reason = -1;
+        wifi_event_sta_disconnected_t *dc = data;
+        if (dc->reason != last_reason) { // Grund nur bei Änderung, nicht alle 2 s
+            last_reason = dc->reason;
+            ESP_LOGW(TAG, "WLAN getrennt, Grund %d", dc->reason);
+        }
         if (s_state == NET_CONNECTED) s_state = s_portal_on ? NET_PORTAL : NET_CONNECTING;
         s_ip[0] = 0;
         if (settings_has_wifi()) {
@@ -742,6 +816,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
 
 void net_init(void)
 {
+    s_scan_mx = xSemaphoreCreateMutex();
     esp_netif_init();
     esp_event_loop_create_default();
     s_sta = esp_netif_create_default_wifi_sta();

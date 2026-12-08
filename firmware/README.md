@@ -232,6 +232,7 @@ startet das Deck. Zahnrad bzw. „Einstellungen“ führen zur Konfiguration.
 
 **Browser-Seite:** im Heimnetz unter **http://satoshi-deck.local** oder der IP (beides zeigt die Konfiguration
 am Display). Speichern gilt sofort, ohne Neustart; nur ein geändertes WLAN startet das Display neu.
+Das WLAN lässt sich auch am Display wechseln: WLAN-Symbol unten in der Konfiguration.
 Unter **Schutz** lässt sich eine PIN (4–8 Ziffern) für die Seite setzen – dann fragt sie beim Öffnen danach
 (5 Fehlversuche sperren für eine Minute). PIN vergessen: am Display in der Konfiguration den QR-Code
 3 Sekunden gedrückt halten. Die Seite läuft unverschlüsselt im Heimnetz; die PIN schützt vor anderen im
@@ -246,7 +247,16 @@ Reihenfolge; mit ↑ und ↓ lassen sich die Karten auch dort verschieben.
 
 ## Einrichtung (einmalig)
 
-1. Board per USB-C mit Strom versorgen. Ohne WLAN öffnet sich die Konfiguration.
+**Direkt am Display:** Board per USB-C mit Strom versorgen. Ohne WLAN zeigt das Display die Netze in Reichweite
+(stärkstes zuerst, Signal als Balken). Netz antippen, Passwort auf der Tastatur eintippen (QWERTZ; `123` und
+`#+=` für Ziffern und Zeichen, Pfeil für einen Großbuchstaben, „Zeigen“ macht das Passwort lesbar) und mit ✓
+verbinden – das Display startet neu. Versteckte Netze unter „Anderes Netzwerk“. Später geht dasselbe über
+das WLAN-Symbol unten in der Konfiguration. Passt das Passwort nicht, erscheint die Auswahl nach etwa einer
+halben Minute wieder. Die Bitaxe-IP trägt man danach im Browser ein (oder das Deck läuft mit Demo-Werten).
+
+**Oder per Handy:**
+
+1. In der Auswahl unten auf ✕ tippen, dann zeigt die Konfiguration den QR-Code fürs Setup-WLAN.
 2. QR-Code mit dem Handy scannen (verbindet direkt mit dem WLAN **`SatoshiDeck-Setup`**) oder von Hand verbinden, Passwort **`satoshi21`**.
 3. Im Browser **http://192.168.4.1** öffnen.
 4. Heim-WLAN (2,4 GHz) aus der Liste der Netze in Reichweite wählen (oder unter „Anderes Netzwerk …“ den
