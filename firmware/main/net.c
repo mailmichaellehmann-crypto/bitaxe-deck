@@ -641,6 +641,8 @@ static void start_http(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 10240;
+    cfg.max_open_sockets = 8;     // Handy-Browser öffnen mehrere Verbindungen auf einmal
+    cfg.lru_purge_enable = true;  // sind alle belegt: die am längsten ungenutzte schließen statt abweisen
     httpd_handle_t srv;
     if (httpd_start(&srv, &cfg) != ESP_OK) return;
     httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = root_get};
