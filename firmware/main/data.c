@@ -995,6 +995,43 @@ static void parse_miner(miner_t *m, const cJSON *j)
     snprintf(m->pool, sizeof(m->pool), "%s:%d", purl, (int)jnum(j, fb ? "fallbackStratumPort" : "stratumPort", 0));
 }
 
+// Diagnose bei „Keine Verbindung“: antwortet die Bitaxe wenigstens auf Ping? (höchstens einmal pro Minute)
+#include "ping/ping_sock.h"
+#include "lwip/inet.h"
+static volatile int s_ping_ok;
+static int s_ping_last = -1; // Antworten beim letzten Ping (-1 = noch keiner)
+static void ping_ok_cb(esp_ping_handle_t h, void *a) { s_ping_ok++; }
+static void ping_end_cb(esp_ping_handle_t h, void *a) { xSemaphoreGive((SemaphoreHandle_t)a); }
+static void ping_diag(const char *host)
+{
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (last && now - last < 60 * 1000000LL) return;
+    last = now;
+    ip_addr_t ip;
+    if (!ipaddr_aton(host, &ip)) return;
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    if (!done) return;
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.target_addr = ip;
+    cfg.count = 3;
+    cfg.timeout_ms = 1000;
+    cfg.interval_ms = 300;
+    esp_ping_callbacks_t cb = {.cb_args = done, .on_ping_success = ping_ok_cb, .on_ping_end = ping_end_cb};
+    esp_ping_handle_t h;
+    s_ping_ok = 0;
+    if (esp_ping_new_session(&cfg, &cb, &h) == ESP_OK) {
+        esp_ping_start(h);
+        xSemaphoreTake(done, pdMS_TO_TICKS(6000));
+        esp_ping_stop(h);
+        esp_ping_delete_session(h);
+        s_ping_last = s_ping_ok;
+        ESP_LOGW(TAG, "Bitaxe %s: Ping %d/3 Antworten%s", host, s_ping_ok,
+                 s_ping_ok ? " – erreichbar, aber der Webserver nimmt keine Verbindung an" : " – im WLAN nicht erreichbar");
+    }
+    vSemaphoreDelete(done);
+}
+
 static void fetch_bitaxe(void)
 {
     int n = 0;
@@ -1005,6 +1042,10 @@ static void fetch_bitaxe(void)
         snprintf(url, sizeof(url), "http://%s/api/system/info", host);
         cJSON *j = net_state() == NET_CONNECTED ? http_json(url, 4000, err, sizeof(err)) : NULL;
         if (!j && !err[0]) strlcpy(err, "Kein WLAN", sizeof(err));
+        if (!j && !strcmp(err, "Keine Verbindung")) {
+            ping_diag(host);
+            if (s_ping_last == 0) strlcpy(err, "Im WLAN nicht erreichbar", sizeof(err));
+        } else if (j) s_ping_last = -1;
         data_lock();
         miner_t *m = &s_d.miners[n];
         if (strcmp(m->host, host)) { memset(m, 0, sizeof(*m)); strlcpy(m->host, host, sizeof(m->host)); }
