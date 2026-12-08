@@ -45,12 +45,8 @@ static lv_disp_draw_buf_t s_draw_buf;
 static lv_disp_drv_t s_disp_drv;
 static lv_indev_drv_t s_indev_drv;
 
-// Bild um 180° drehen (falls das Board andersherum eingebaut ist)
-#ifdef CONFIG_DECK_DISPLAY_FLIP
-static const bool s_flip = true;
-#else
-static const bool s_flip = false;
-#endif
+// Bild um 180° drehen (Einstellung „Display drehen“; vor board_init und im Betrieb setzbar)
+static volatile bool s_flip;
 
 // ------------------------------------------------------------------ Display
 
@@ -111,7 +107,7 @@ static esp_err_t display_init(void)
         .dc_gpio_num = PIN_LCD_DC,
         .wr_gpio_num = PIN_LCD_WR,
         .bus_width = 8,
-        .max_transfer_bytes = LCD_H_RES * DRAW_BUF_LINES * sizeof(uint16_t),
+        .max_transfer_bytes = 480 * DRAW_BUF_LINES * sizeof(uint16_t),
         .psram_trans_align = 64,
         .sram_trans_align = 4,
     };
@@ -140,9 +136,10 @@ static esp_err_t display_init(void)
     esp_lcd_panel_reset(s_panel);
     esp_lcd_panel_init(s_panel);
     esp_lcd_panel_invert_color(s_panel, true);
-    // Querformat 480x320: Zeilen/Spalten tauschen (reine Drehung, keine Spiegelung)
-    esp_lcd_panel_swap_xy(s_panel, true);
-    esp_lcd_panel_mirror(s_panel, s_flip, s_flip);
+    // Hochformat 320x480: das Panel liefert sein Bild gespiegelt, also eine Achse spiegeln;
+    // gedreht (180°) = die andere Achse
+    esp_lcd_panel_swap_xy(s_panel, false);
+    esp_lcd_panel_mirror(s_panel, !s_flip, s_flip);
     esp_lcd_panel_disp_on_off(s_panel, true);
     return ESP_OK;
 }
@@ -209,8 +206,8 @@ static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
         int tx = ((buf[1] & 0x0F) << 8) | buf[2];
         int ty = ((buf[3] & 0x0F) << 8) | buf[4];
         int x, y;
-        if (!s_flip) { x = ty; y = (LCD_V_RES - 1) - tx; }
-        else { x = (LCD_H_RES - 1) - ty; y = tx; }
+        if (!s_flip) { x = tx; y = ty; }
+        else { x = (LCD_H_RES - 1) - tx; y = (LCD_V_RES - 1) - ty; }
         if (x < 0) x = 0;
         if (x >= LCD_H_RES) x = LCD_H_RES - 1;
         if (y < 0) y = 0;
@@ -261,6 +258,16 @@ void board_set_brightness(int pct)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+void board_set_flip(bool flip)
+{
+    bool changed = flip != s_flip;
+    s_flip = flip;
+    if (!s_panel || !changed) return; // vor board_init: gilt beim Einschalten des Panels
+    esp_lcd_panel_mirror(s_panel, !flip, flip);
+    lv_obj_invalidate(lv_scr_act()); // aufrufen mit gehaltener LVGL-Sperre
+    lv_obj_invalidate(lv_layer_top());
+}
+
 esp_err_t board_init(void)
 {
     s_lvgl_mutex = xSemaphoreCreateRecursiveMutex();
@@ -275,12 +282,12 @@ esp_err_t board_init(void)
     lv_color_t *b1 = NULL, *b2 = NULL;
     size_t buf_px = 0;
     for (int i = 0; i < 4 && !b2; i++) {
-        buf_px = LCD_H_RES * tries[i];
+        buf_px = 480 * tries[i]; // gleiche Puffergröße wie im Querformat
         if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 2 * buf_px * sizeof(lv_color_t) + keep_free && i < 3) continue;
         free(b1);
         b1 = heap_caps_malloc(buf_px * sizeof(lv_color_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         b2 = b1 ? heap_caps_malloc(buf_px * sizeof(lv_color_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : NULL;
-        if (b1 && b2) ESP_LOGI(TAG, "Zeichenpuffer: 2 x %d Zeilen", tries[i]);
+        if (b1 && b2) ESP_LOGI(TAG, "Zeichenpuffer: 2 x %d Zeilen", (int)(buf_px / LCD_H_RES));
     }
     if (!b1 || !b2) return ESP_ERR_NO_MEM;
     lv_disp_draw_buf_init(&s_draw_buf, b1, b2, buf_px);

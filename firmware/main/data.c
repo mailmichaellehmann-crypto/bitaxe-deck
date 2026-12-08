@@ -683,14 +683,21 @@ static int fetch_news(void)
     if (!it) return 60000;
     char err[48] = "";
     int n = 0;
-    if (NEWS_URL[src].rss) {
-        char *x = http_text(NEWS_URL[src].url, 15000, "application/rss+xml, application/xml, */*", err, sizeof(err));
-        if (x) n = news_rss(x, it, NEWS_SOURCE_NAMES[src]);
-        free(x);
-    } else {
-        cJSON *j = http_json(NEWS_URL[src].url, 15000, err, sizeof(err));
-        if (j) n = news_cv(j, it);
-        cJSON_Delete(j);
+    // gewählte Quelle zuerst; liefert sie nichts (z. B. Crypto Vision mit HTTP 404), die nächste
+    for (int k = 0; k < NEWS_SOURCES && n == 0; k++) {
+        int q = (src + k) % NEWS_SOURCES;
+        char e[48] = "";
+        if (NEWS_URL[q].rss) {
+            char *x = http_text(NEWS_URL[q].url, 15000, "application/rss+xml, application/xml, */*", e, sizeof(e));
+            if (x) n = news_rss(x, it, ""); // eine Quelle für alle Meldungen: kein Name in jeder Zeile (Platz)
+            free(x);
+        } else {
+            cJSON *j = http_json(NEWS_URL[q].url, 15000, e, sizeof(e));
+            if (j) n = news_cv(j, it);
+            cJSON_Delete(j);
+        }
+        if (k == 0 && n == 0) strlcpy(err, e, sizeof(err));
+        if (k > 0 && n > 0) ESP_LOGW(TAG, "News: %s liefert nichts, nehme %s", NEWS_SOURCE_NAMES[src], NEWS_SOURCE_NAMES[q]);
     }
     for (int i = 1; i < n; i++) // neueste zuerst
         for (int k = i; k > 0 && it[k].ts > it[k - 1].ts; k--) {

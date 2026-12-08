@@ -24,6 +24,7 @@ void app_main(void)
     shares_start();
     ota_start(); // vor der Oberfläche: legt die Sperre für den Update-Status an
 
+    board_set_flip(g_settings.flip);
     ESP_ERROR_CHECK(board_init());
     if (board_lvgl_lock(-1)) {
         ui_init();

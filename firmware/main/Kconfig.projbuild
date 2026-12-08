@@ -6,11 +6,6 @@ menu "Satoshi Deck"
             Das Display sucht unter https://github.com/<besitzer>/<name>/releases/latest
             nach der Datei bitaxe_deck.bin.
 
-    config DECK_DISPLAY_FLIP
-        bool "Display um 180° drehen"
-        default n
-        help
-            Dreht Bild und Touch um 180°, falls das Display auf dem Kopf steht.
     config DECK_PERF_LOG
         bool "Bildrate im Log ausgeben"
         default n

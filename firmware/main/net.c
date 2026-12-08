@@ -228,6 +228,8 @@ static esp_err_t root_get(httpd_req_t *req)
              "<div style='flex:1'><label>bis (Uhr)</label><input name=n_to value='%d' inputmode=numeric></div></div>"
              "<label>Farbe im Nachtmodus</label><select name=ncol>%s</select>"
              "<label>Akzentfarbe</label><select name=acc>%s</select>"
+             "<label>Ausrichtung</label><select name=flip><option value=0 %s>Hochkant, USB-Buchse unten</option>"
+             "<option value=1 %s>Hochkant, USB-Buchse oben</option></select>"
              "<label>Uhr</label><select name=clk><option value=3 %s>LED-Punktanzeige</option><option value=0 %s>Klassisch</option></select>"
              "<label>Chart-Fläche</label><select name=cstyle>"
              "<option value=0 %s>Punkte</option><option value=1 %s>Ohne Verlauf</option><option value=2 %s>Pixel</option></select>"
@@ -300,6 +302,7 @@ static esp_err_t root_get(httpd_req_t *req)
              PAGE_HEAD, acc, notice, wopts, ssid_esc, g_settings.wifi_ssid[0] ? ";display:none" : "",
              g_settings.wifi_pass[0] ? "unverändert lassen" : "", g_settings.bitaxe_host[0],
              settings_cur(), g_settings.alarm_hi, settings_cur(), g_settings.alarm_lo, g_settings.night_from, g_settings.night_to, ncol, aopt,
+             g_settings.flip ? "" : "selected", g_settings.flip ? "selected" : "",
              g_settings.clock_style == 3 ? "selected" : "", g_settings.clock_style == 0 ? "selected" : "",
              g_settings.chart_style == 0 ? "selected" : "", g_settings.chart_style == 1 ? "selected" : "",
              g_settings.chart_style == 2 ? "selected" : "",
@@ -467,6 +470,7 @@ static esp_err_t save_post(httpd_req_t *req)
     if (form_field(body, "news", v, sizeof(v))) { int c = atoi(v); if (c >= 0 && c < NEWS_SOURCES) g_settings.news_src = c; }
     if (form_field(body, "clk", v, sizeof(v))) g_settings.clock_style = atoi(v) == 0 ? 0 : 3;
     if (form_field(body, "acc", v, sizeof(v))) { int c = atoi(v); if (c >= 0 && c < ACCENTS) g_settings.accent = c; }
+    if (form_field(body, "flip", v, sizeof(v))) g_settings.flip = atoi(v) != 0;
     if (form_field(body, "rg", v, sizeof(v))) g_settings.regie_on = atoi(v) != 0;
     if (form_field(body, "rgm", v, sizeof(v))) { // nicht angehakte Kästchen werden nicht mitgeschickt
         uint16_t m = 0;

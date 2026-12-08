@@ -45,6 +45,7 @@ typedef struct {
     float wx_lat, wx_lon;
     uint8_t news_src;    // News-Quelle: Index in NEWS_SOURCE_NAMES
     uint8_t accent;      // Akzentfarbe: Index in ACCENT_NAMES
+    bool flip;           // Bild um 180° gedreht (USB-Buchse oben)
 } deck_settings_t;
 
 extern deck_settings_t g_settings;

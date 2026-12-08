@@ -1,7 +1,8 @@
 # Satoshi Deck – Firmware für das WT32-SC01 Plus
 
 Das Satoshi-Deck-Dashboard als eigenständige Firmware für das **Smart Panlee / WT32-SC01 Plus**
-(Aufdruck ZX3D50CE08S-V16, ESP32-S3, 3,5" IPS 480 × 320, ST7796 über 8-Bit-MCU8080, Touch FT6336U).
+(Aufdruck ZX3D50CE08S-V16, ESP32-S3, 3,5" IPS, ST7796 über 8-Bit-MCU8080, Touch FT6336U). Die Oberfläche
+läuft im **Hochformat** (320 × 480): Karten, Menü (2 × 7 Kacheln) und Einstellungen sind dafür angeordnet.
 Das Display holt sich die Daten selbst über WLAN, ein Rechner muss dafür nicht laufen.
 
 **Technik:** ESP-IDF 5.3 · LVGL **8.4.0** (über den Component Manager, `main/idf_component.yml`) ·
@@ -281,7 +282,8 @@ idf.py -p /dev/cu.usbmodem1101 flash monitor
 
 Falls sich das Board nicht flashen lässt („No serial data received“): USB-Kabel kurz ab- und wieder anstecken, dann erneut flashen.
 
-**Display steht auf dem Kopf?** `idf.py menuconfig` → *Satoshi Deck* → *Display um 180° drehen*, dann neu flashen. Der Touch dreht sich mit.
+**Display steht auf dem Kopf?** Auf der Browser-Seite unter *Ausrichtung* „USB-Buchse oben“ wählen – gilt sofort,
+der Touch dreht sich mit.
 
 ## Dateien
 

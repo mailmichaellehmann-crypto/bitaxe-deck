@@ -234,10 +234,10 @@ static void tween_to(tween_t *t, double to)
 
 static void f_int(char *o, size_t l, double v) { fmt_de(o, l, v, 0); }
 
-// Großen Preis auf 120 px setzen, bei sechsstelligen Kursen auf 96 px verkleinern
+// Großen Preis auf 96 px setzen, bei sechsstelligen Kursen auf 72 px verkleinern (Hochformat: 280 px breit)
 static void fit_big(lv_obj_t *l, double v, int x, int baseline)
 {
-    const lv_font_t *f = v >= 100000 ? &font_g96 : &font_g120;
+    const lv_font_t *f = v >= 100000 ? &font_g72 : &font_g96;
     if (lv_obj_get_style_text_font(l, 0) == f) return;
     lv_obj_set_style_text_font(l, f, 0);
     lv_obj_align(l, LV_ALIGN_TOP_LEFT, x, baseline - ascent(f));
@@ -284,7 +284,7 @@ typedef struct {
     int w, h;
 } canvas8_t;
 
-static canvas8_t *s_c8[12]; // alle 8-Bit-Leinwände (für den Akzentwechsel)
+static canvas8_t *s_c8[24]; // alle 8-Bit-Leinwände (für den Akzentwechsel)
 static int s_c8_n;
 
 static void canvas8_accent(canvas8_t *c)
@@ -343,9 +343,9 @@ static float sample(const float *v, int n, float t)
 // ------------------------------------------------------------------ Karten
 
 static struct { tween_t px; lv_obj_t *cur, *chg, *alt, *time, *hilo; canvas_t mos; } A;      // Preis
-static struct { tween_t usd, eur; lv_obj_t *chg_usd, *chg_eur, *time; } B;                     // USD/EUR
+static struct { tween_t usd, eur; lv_obj_t *chg_usd, *chg_eur, *time, *sats[2]; } B;                    // USD/EUR
 static struct { lv_obj_t *cur, *chg, *range_lbl, *range, *xlab[5], *msg; tween_t px; } C;      // Chart
-static struct { lv_obj_t *height, *age, *halving; } D;                                       // Block
+static struct { lv_obj_t *height, *age, *pool, *halving, *reward; } D;                                      // Block
 static struct { lv_obj_t *fee[3], *fiat[3], *height, *sats, *sats_t; } E;                    // Gebühren
 static struct { lv_obj_t *chg, *cells[55], *blocks, *pct; } F;                               // Difficulty
 static struct { lv_obj_t *time, *date, *trend, *tile; } G;                                         // Uhr
@@ -398,12 +398,12 @@ static void build_price(lv_obj_t *t)
 {
     A.cur = cap(t, W, "BTC / USD", 'l', MX, 30);
     A.time = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    A.px.lbl = tight(txt(t, W, &font_g120, C_TEXT, "–", 'l', MX - 6, 150), 5);
+    A.px.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 146), 4);
     A.px.fn = f_int;
-    A.chg = txt(t, W, &font_m16, C_UP, "", 'l', MX, 186);
-    A.alt = txt(t, W, &font_m16, C_TEXT2, "", 'r', W - MX, 186);
-    canvas_create(&A.mos, t, MX, 204, 440, 96);
-    A.hilo = cap(t, W, "", 'l', MX, 314);
+    A.chg = txt(t, W, &font_m16, C_UP, "", 'l', MX, 182);
+    A.alt = txt(t, W, &font_m16, C_TEXT2, "", 'r', W - MX, 182);
+    canvas_create(&A.mos, t, MX, 204, W - 2 * MX, 240); // 35 × 30 Zellen
+    A.hilo = cap(t, W, "", 'l', MX, 466);
 }
 
 // ---- 1 USD & EUR
@@ -411,21 +411,29 @@ static void build_dual(lv_obj_t *t)
 {
     cap(t, W, "BTC / USD", 'l', MX, 30);
     B.time = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    B.usd.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 128), 4);
+    B.usd.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 138), 4);
     B.usd.fn = f_int;
-    B.chg_usd = txt(t, W, &font_m16, C_UP, "", 'r', W - MX, 128);
-    rect(t, MX, 158, W - 2 * MX, 1, C_LINE);
-    cap(t, W, "BTC / EUR", 'l', MX, 190);
-    B.eur.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 288), 4);
+    B.chg_usd = txt(t, W, &font_m16, C_UP, "", 'l', MX, 176);
+    rect(t, MX, 216, W - 2 * MX, 1, C_LINE);
+    cap(t, W, "BTC / EUR", 'l', MX, 250);
+    B.eur.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 318), 4);
     B.eur.fn = f_int;
-    B.chg_eur = txt(t, W, &font_m16, C_UP, "", 'r', W - MX, 288);
+    B.chg_eur = txt(t, W, &font_m16, C_UP, "", 'l', MX, 356);
+    // unten: was ein Dollar bzw. Euro in Sats ist
+    static const char *sn[2] = {"SATS / 1 USD", "SATS / 1 EUR"};
+    int tw = (W - 2 * MX - 6) / 2;
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *p = panel(t, MX + i * (tw + 6), 396, tw, 70);
+        cap(p, tw, sn[i], 'l', 12, 22);
+        B.sats[i] = tight(txt(p, tw, &font_g26, C_TEXT, "–", 'l', 11, 54), 1);
+    }
 }
 
 // ---- 2 Chart: Punktmatrix, letzter Wert mit pinkem Plus
 #define CH_X MX
-#define CH_Y 98
-#define CH_W 440
-#define CH_H 188
+#define CH_Y 112
+#define CH_W 280
+#define CH_H 320
 #define DOT 4
 static canvas_t CC;
 static struct {
@@ -778,11 +786,11 @@ static void build_chart(lv_obj_t *t)
     C.cur = cap(t, W, "BTC / USD", 'l', MX, 30);
     C.range = pill(t, W - MX - 64, 12, 64, 28, RANGE_NAMES[g_settings.chart_range], &C.range_lbl);
     lv_obj_add_event_cb(C.range, range_cb, LV_EVENT_CLICKED, NULL);
-    C.px.lbl = tight(txt(t, W, &font_g50, C_TEXT, "–", 'l', MX - 3, 82), 2);
+    C.px.lbl = tight(txt(t, W, &font_g50, C_TEXT, "–", 'l', MX - 3, 90), 2);
     C.px.fn = f_int;
-    C.chg = txt(t, W, &font_m16, C_UP, "", 'r', W - MX, 82);
+    C.chg = txt(t, W, &font_m16, C_UP, "", 'r', W - MX, 90);
     canvas_create(&CC, t, CH_X, CH_Y, CH_W, CH_H);
-    for (int i = 0; i < 5; i++) C.xlab[i] = txt(t, W, &font_m12, C_TEXT3, "", i == 0 ? 'l' : i == 4 ? 'r' : 'c', CH_X + i * CH_W / 4, 308);
+    for (int i = 0; i < 5; i++) C.xlab[i] = txt(t, W, &font_m12, C_TEXT3, "", i == 0 ? 'l' : i == 4 ? 'r' : 'c', CH_X + i * CH_W / 4, 458);
     C.msg = txt(t, W, &font_m14, C_TEXT2, "LÄDT …", 'c', W / 2, CH_Y + CH_H / 2);
     K.hi = cap(t, W, "", 'l', 0, 0);
     K.lo = cap(t, W, "", 'l', 0, 0);
@@ -809,10 +817,16 @@ static void build_chart(lv_obj_t *t)
 static void build_block(lv_obj_t *t)
 {
     cap(t, W, "BLOCKHÖHE", 'l', MX, 30);
-    D.height = tight(txt(t, W, &font_g120, C_TEXT, "–", 'l', MX - 6, 190), 5);
-    rect(t, MX, 222, W - 2 * MX, 1, C_LINE);
-    D.age = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 252);
-    D.halving = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 278);
+    D.height = tight(txt(t, W, &font_g72, C_TEXT, "–", 'l', MX - 4, 122), 3);
+    // vier Werte als Zeilen: Bezeichnung links, Wert groß rechts
+    static const char *rn[4] = {"LETZTER BLOCK", "POOL", "BIS ZUM HALVING", "BELOHNUNG DANACH"};
+    lv_obj_t **vals[4] = {&D.age, &D.pool, &D.halving, &D.reward};
+    for (int i = 0; i < 4; i++) {
+        int y = 160 + i * 74;
+        rect(t, MX, y, W - 2 * MX, 1, C_LINE);
+        cap(t, W, rn[i], 'l', MX, y + 28);
+        *vals[i] = tight(txt(t, W, &font_g26, C_TEXT, "–", 'r', W - MX, y + 58), 1);
+    }
 }
 
 // ---- 4 Gebühren
@@ -820,27 +834,28 @@ static void build_fees(lv_obj_t *t)
 {
     cap(t, W, "TRANSAKTIONSGEBÜHR", 'l', MX, 30);
     static const char *pn[3] = {"NIEDRIG", "MITTEL", "HOCH"};
-    for (int i = 0; i < 3; i++) {
-        int x = MX + i * 148, w = 144;
-        lv_obj_t *p = panel(t, x, 44, w, 128);
-        cap(p, w, pn[i], 'l', 14, 26);
-        E.fee[i] = tight(txt(p, w, &font_g50, C_TEXT, "–", 'l', 12, 84), 2);
-        txt(p, w, &font_m14, C_TEXT2, "sat/vB", 'l', 14, 108);
-        E.fiat[i] = txt(p, w, &font_m14, C_TEXT, "", 'r', w - 14, 108);
+    int w = W - 2 * MX;
+    for (int i = 0; i < 3; i++) { // untereinander: Bezeichnung und Betrag rechts, Gebühr groß links
+        lv_obj_t *p = panel(t, MX, 44 + i * 96, w, 90);
+        cap(p, w, pn[i], 'l', 14, 22);
+        E.fee[i] = tight(txt(p, w, &font_g50, C_TEXT, "–", 'l', 12, 78), 2);
+        txt(p, w, &font_m14, C_TEXT2, "sat/vB", 'r', w - 14, 22);
+        E.fiat[i] = txt(p, w, &font_m16, C_TEXT, "", 'r', w - 14, 76);
     }
-    lv_obj_t *p1 = panel(t, MX, 182, 218, 118);
-    cap(p1, 218, "BLOCKHÖHE", 'l', 14, 26);
-    E.height = tight(txt(p1, 218, &font_g36, C_TEXT, "–", 'l', 12, 84), 1);
-    lv_obj_t *p2 = panel(t, MX + 222, 182, 218, 118);
-    E.sats_t = cap(p2, 218, "SATS / 1 USD", 'l', 14, 26);
-    E.sats = tight(txt(p2, 218, &font_g36, C_TEXT, "–", 'l', 12, 84), 1);
+    lv_obj_t *p1 = panel(t, MX, 334, w, 66);
+    cap(p1, w, "BLOCKHÖHE", 'l', 14, 22);
+    E.height = tight(txt(p1, w, &font_g36, C_TEXT, "–", 'r', w - 12, 54), 1);
+    lv_obj_t *p2 = panel(t, MX, 406, w, 66);
+    E.sats_t = cap(p2, w, "SATS / 1 USD", 'l', 14, 22);
+    E.sats = tight(txt(p2, w, &font_g36, C_TEXT, "–", 'r', w - 12, 54), 1);
 }
 
-// Reihe aus Kästchen als Fortschrittsanzeige
-static void cell_row(lv_obj_t *t, lv_obj_t **cells, int y)
+// 55 Kästchen als Fortschrittsanzeige: 11 je Reihe, Kantenlänge size, Abstand pitch, von links oben
+static void cell_row(lv_obj_t *t, lv_obj_t **cells, int y, int size, int pitch)
 {
+    int x0 = (W - (11 * pitch - (pitch - size))) / 2;
     for (int i = 0; i < 55; i++) {
-        cells[i] = rect(t, MX + i * 8, y, 6, 6, C_LINE);
+        cells[i] = rect(t, x0 + (i % 11) * pitch, y + (i / 11) * pitch, size, size, C_LINE);
         lv_obj_set_style_radius(cells[i], 1, 0);
     }
 }
@@ -856,14 +871,14 @@ static void build_difficulty(lv_obj_t *t)
     cap(t, W, "DIFFICULTY-ANPASSUNG", 'l', MX, 30);
     cap(t, W, "ERWARTETE ÄNDERUNG", 'l', MX, 72);
     F.chg = tight(txt(t, W, &font_g72, C_UP, "–", 'l', MX - 4, 150), 3);
-    cell_row(t, F.cells, 176);
-    rect(t, MX, 204, W - 2 * MX, 1, C_LINE);
-    cap(t, W, "RETARGET IN", 'l', MX, 232);
-    F.blocks = tight(txt(t, W, &font_g36, C_TEXT, "–", 'l', MX - 1, 276), 1);
-    txt(t, W, &font_m14, C_TEXT2, "Blöcken", 'l', MX, 300);
-    cap(t, W, "FORTSCHRITT", 'r', W - MX, 232);
-    F.pct = tight(txt(t, W, &font_g36, C_TEXT, "–", 'r', W - MX, 276), 1);
-    txt(t, W, &font_m14, C_TEXT2, "der Epoche", 'r', W - MX, 300);
+    cell_row(t, F.cells, 178, 22, 25); // Fortschritt der Epoche als Pixelblock 11 × 5
+    rect(t, MX, 320, W - 2 * MX, 1, C_LINE);
+    cap(t, W, "RETARGET IN", 'l', MX, 356);
+    F.blocks = tight(txt(t, W, &font_g36, C_TEXT, "–", 'l', MX - 1, 402), 1);
+    txt(t, W, &font_m14, C_TEXT2, "Blöcken", 'l', MX, 428);
+    cap(t, W, "FORTSCHRITT", 'r', W - MX, 356);
+    F.pct = tight(txt(t, W, &font_g36, C_TEXT, "–", 'r', W - MX, 402), 1);
+    txt(t, W, &font_m14, C_TEXT2, "der Epoche", 'r', W - MX, 428);
 }
 
 // ---- 6 Uhr: als LED-Punktanzeige (Standard) oder klassisch. Beide zeigen, ob der Kurs in 24 h gestiegen
@@ -877,10 +892,10 @@ static lv_color_t trend_col(void) { return s_trend > 0 ? C_UP : s_trend < 0 ? C_
 
 static void build_clock(lv_obj_t *t)
 {
-    G.time = tight(txt(t, W, &font_g120, C_TEXT, "--:--", 'c', W / 2, 180), 4);
-    G.date = txt(t, W, &font_m16, C_TEXT2, "", 'c', W / 2, 226);
+    G.time = tight(txt(t, W, &font_g96, C_TEXT, "--:--", 'c', W / 2, 260), 4);
+    G.date = txt(t, W, &font_m16, C_TEXT2, "", 'c', W / 2, 306);
     lv_obj_set_style_text_letter_space(G.date, 2, 0);
-    G.trend = txt(t, W, &font_m14, C_TEXT3, "", 'c', W / 2, 262);
+    G.trend = txt(t, W, &font_m14, C_TEXT3, "", 'c', W / 2, 342);
     lv_obj_set_style_text_letter_space(G.trend, 1, 0);
     G.tile = t;
     clock_style_apply();
@@ -895,11 +910,12 @@ static void build_clock(lv_obj_t *t)
 #define LD_DOT 9                          // Kantenlänge eines LED-Punkts
 #define LD_CW 7                           // Ziffer: 7 × 13 Punkte
 #define LD_CH 13
-#define LD_COLS 37                        // Ziffer, 2 frei, Ziffer, 2 frei, Doppelpunkt, 2 frei, Ziffer, 2 frei, Ziffer
-#define LD_Y 38                           // Lage der Leinwand
-#define LD_H 192
-#define LD_ROW0 1                         // erste Punktreihe der Ziffern
-#define LD_SEC_Y 178                      // Mitte der Sekundenreihe (in der Leinwand)
+#define LD_COLS 16                        // Hochformat: Ziffer, 2 frei, Ziffer – Stunden über Minuten
+#define LD_Y 16                           // Lage der Leinwand
+#define LD_H 368
+#define LD_ROW0 1                         // erste Punktreihe der Stunden
+#define LD_ROW_MM 17                      // erste Punktreihe der Minuten (dazwischen der Doppelpunkt, Reihe 15)
+#define LD_SEC_Y 352                      // Mitte der oberen Sekundenreihe (in der Leinwand)
 #define LD_OUT 160                        // alte Punkte verlöschen (ms)
 #define LD_FALL 420                       // Fallzeit eines neuen Punkts (ms)
 #define LD_STAGGER 40                     // Versatz je Reihe, von unten nach oben (ms)
@@ -970,14 +986,14 @@ static void ld_draw(int64_t now)
     for (int gy = 0; gy < rows; gy++)
         for (int gx = -(LD.x0 / LD_P); gx * LD_P + LD.x0 < c->w; gx++)
             ld_dot(LD.x0 + gx * LD_P + LD_P / 2, gy * LD_P + LD_P / 2, 2, LD_GRID);
-    static const int dcol[4] = {0, 9, 21, 30};
+    static const int dcol[4] = {0, 9, 0, 9}, drow[4] = {LD_ROW0, LD_ROW0, LD_ROW_MM, LD_ROW_MM};
     for (int k = 0; k < 4; k++)
         for (int y = 0; y < LD_CH; y++)
             for (int x = 0; x < LD_CW; x++) {
                 uint8_t bit = ld_seg_at(x, y);
                 if (!bit) continue;
                 bool o = LD.seg_old[k] & bit, n = LD.seg_new[k] & bit;
-                int cx = LD.x0 + (dcol[k] + x) * LD_P + LD_P / 2, cy = (LD_ROW0 + y) * LD_P + LD_P / 2;
+                int cx = LD.x0 + (dcol[k] + x) * LD_P + LD_P / 2, cy = (drow[k] + y) * LD_P + LD_P / 2;
                 float on = o && n ? 1 : o ? 1 - t / (float)LD_OUT : 0; // bleibt bzw. verlischt
                 if (on < 0) on = 0;
                 if (on > 0.02f) ld_dot(cx, cy, LD_DOT + 4, (uint8_t)(LD_GLOW * on)); // Glimmen
@@ -992,18 +1008,18 @@ static void ld_draw(int64_t now)
                     ld_dot(cx, fy, LD_DOT, 255);
                 }
             }
-    // Doppelpunkt
+    // Doppelpunkt, liegend zwischen Stunden und Minuten
     bool colon = LD.sec < 0 || LD.sec % 2 == 0;
     for (int i = 0; i < 2; i++) {
-        int cx = LD.x0 + 18 * LD_P + LD_P / 2, cy = (LD_ROW0 + (i ? 9 : 3)) * LD_P + LD_P / 2;
+        int cx = LD.x0 + (i ? 9 : 6) * LD_P + LD_P / 2, cy = (LD_ROW_MM - 2) * LD_P + LD_P / 2;
         if (colon) ld_dot(cx, cy, LD_DOT + 4, LD_GLOW);
         ld_dot(cx, cy, LD_DOT, colon ? 255 : 70);
     }
-    // Sekundenreihe: 60 kleine LEDs
-    int sp = 6, sx0 = (c->w - 59 * sp) / 2;
+    // Sekunden: 60 kleine LEDs in zwei Reihen à 30
+    int sp = 8, sx0 = (c->w - 29 * sp) / 2;
     for (int q = 0; q < 60; q++) {
         uint8_t v = LD.sec < 0 || q > LD.sec ? LD_GHOST : q == LD.sec ? 255 : LD_PAST;
-        ld_dot(sx0 + q * sp, LD_SEC_Y, 3, v);
+        ld_dot(sx0 + (q % 30) * sp, LD_SEC_Y + (q / 30) * 10, 4, v);
     }
     lv_obj_invalidate(c->cv);
 }
@@ -1144,7 +1160,7 @@ static void ld_test(int hh, int mm)
 // das Symbol leicht: Regen und Schnee fallen, die Strahlen der Sonne glimmen, Nebel zieht, es blitzt.
 #define WX_N 13     // Zellen je Seite
 #define WX_BIG 8    // Zelle groß: 7 px und Fuge, wie das Mosaik
-#define WX_SMALL 4  // Zelle klein (Vorhersage)
+#define WX_SMALL 3  // Zelle klein (Vorhersage)
 #define WX_FALL0 8  // ab dieser Reihe fallen Regen und Schnee
 enum { WI_SUN, WI_MOON, WI_SUN_CLOUD, WI_MOON_CLOUD, WI_CLOUD, WI_FOG, WI_DRIZZLE, WI_RAIN, WI_SNOW, WI_THUNDER, WI_COUNT };
 // S Sonne · r/R Strahl · M Mond · C/c Wolke (unten dunkler) · G/g Regenwolke · d Tropfen · * Flocke · B Blitz · F/f Nebel
@@ -1170,9 +1186,15 @@ static const char *const WX_ICON[WI_COUNT][WX_N] = {
     [WI_THUNDER] = {".............", ".....GGGGG...", "....GGGGGG...", "...GGGGGGGGG.", "..GGGGGGGGGGG", "..GGGGGGGGGGG", ".GGGGGGGGGGG.",
                     ".ggggggBBggg.", "......BB.....", "..d..BBBB....", "..d...BB...d.", ".....BB....d.", ".....B......."},
 };
-static canvas8_t WXC, WXD[5];
+#define WX_DAYS_SHOWN 4 // Vorschau: die nächsten 4 Tage als Zeilen
+#define WX_ROW_Y 292    // erste Zeile der Vorschau
+#define WX_ROW_H 45
+#define WX_BAR_X (MX + 156) // Temperaturspanne als Punktreihe
+#define WX_BAR_N 18
+static canvas8_t WXC, WXD[WX_DAYS_SHOWN], WXB[WX_DAYS_SHOWN];
 static struct {
-    lv_obj_t *tile, *status, *dot, *temp, *cond, *val[4], *day[5], *dtemp[5], *drain[5];
+    lv_obj_t *tile, *status, *dot, *temp, *cond, *val[4], *day[WX_DAYS_SHOWN], *drain[WX_DAYS_SHOWN], *dlo[WX_DAYS_SHOWN],
+        *dhi[WX_DAYS_SHOWN];
     int icon; // großes Symbol, -1 = keine Daten
 } WX = {.icon = -1};
 
@@ -1288,25 +1310,32 @@ static void build_weather(lv_obj_t *t)
     WX.dot = rect(t, 0, 20, 7, 7, C_TEXT3);
     lv_obj_set_style_radius(WX.dot, LV_RADIUS_CIRCLE, 0);
     breathe(WX.dot);
+    // jetzt: Symbol links, Temperatur und Wetterlage rechts
     canvas8_create(&WXC, t, MX, 46, WX_N * WX_BIG, WX_N * WX_BIG);
     wx_draw(&WXC, -1, WX_BIG, -1);
-    WX.temp = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', 140, 120), 4);
-    WX.cond = txt(t, W, &font_m14, C_TEXT2, "", 'l', 144, 148);
+    WX.temp = tight(txt(t, W, &font_g96, C_TEXT, "–", 'r', W - MX, 124), 4);
+    WX.cond = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 152);
+    // heute: vier Werte als Kacheln 2 × 2
     static const char *sn[4] = {"HEUTE", "GEFÜHLT", "WIND", "REGEN"};
+    int tw = (W - 2 * MX - 6) / 2;
     for (int i = 0; i < 4; i++) {
-        cap(t, W, sn[i], 'l', 336, 66 + i * 28);
-        WX.val[i] = txt(t, W, &font_g20, C_TEXT, "–", 'r', W - MX, 66 + i * 28);
+        lv_obj_t *p = panel(t, MX + (i % 2) * (tw + 6), 166 + (i / 2) * 58, tw, 52);
+        cap(p, tw, sn[i], 'l', 12, 20);
+        WX.val[i] = txt(p, tw, &font_g20, C_TEXT, "–", 'l', 12, 42);
         lv_label_set_recolor(WX.val[i], true);
     }
-    for (int i = 0; i < 5; i++) {
-        int w = 84;
-        lv_obj_t *p = panel(t, MX + i * 89, 168, w, 136);
-        WX.day[i] = cap(p, w, "", 'c', w / 2, 22);
-        canvas8_create(&WXD[i], p, (w - WX_N * WX_SMALL) / 2, 32, WX_N * WX_SMALL, WX_N * WX_SMALL);
+    // die nächsten 4 Tage als Zeilen: Tag und Regen, Symbol, Tief, Spanne, Hoch
+    for (int i = 0; i < WX_DAYS_SHOWN; i++) {
+        int y = WX_ROW_Y + i * WX_ROW_H;
+        rect(t, MX, y, W - 2 * MX, 1, C_LINE);
+        WX.day[i] = cap(t, W, "", 'l', MX, y + 20);
+        lv_obj_set_style_text_color(WX.day[i], C_TEXT, 0);
+        WX.drain[i] = txt(t, W, &font_m12, C_TEXT3, "", 'l', MX, y + 39);
+        canvas8_create(&WXD[i], t, MX + 60, y + 4, WX_N * WX_SMALL, WX_N * WX_SMALL);
         wx_draw(&WXD[i], -1, WX_SMALL, -1);
-        WX.dtemp[i] = txt(p, w, &font_g20, C_TEXT, "", 'c', w / 2, 108);
-        lv_label_set_recolor(WX.dtemp[i], true);
-        WX.drain[i] = txt(p, w, &font_m12, C_TEXT3, "", 'c', w / 2, 126);
+        WX.dlo[i] = txt(t, W, &font_m16, C_TEXT3, "", 'r', WX_BAR_X - 8, y + 29);
+        canvas8_create(&WXB[i], t, WX_BAR_X, y + 21, WX_BAR_N * 4, 3);
+        WX.dhi[i] = txt(t, W, &font_g20, C_TEXT, "", 'r', W - MX, y + 30);
     }
     lv_timer_create(wx_tick, 100, NULL);
 }
@@ -1335,13 +1364,12 @@ static void update_weather(deck_data_t *d)
         lv_obj_set_style_text_color(WX.cond, C_PINK, 0);
         return;
     }
-    static const char *const wd[7] = {"SO", "MO", "DI", "MI", "DO", "FR", "SA"};
     char b[48], a1[16], a2[16];
     fmt_temp(b, sizeof(b), w->temp);
-    const lv_font_t *f = lroundf(w->temp) <= -10 ? &font_g72 : &font_g96; // „–12°“ passt nur kleiner neben die Werte
+    const lv_font_t *f = lroundf(w->temp) <= -10 ? &font_g72 : &font_g96; // „–12°“ passt nur kleiner neben das Symbol
     if (lv_obj_get_style_text_font(WX.temp, 0) != f) {
         lv_obj_set_style_text_font(WX.temp, f, 0);
-        lv_obj_set_y(WX.temp, 120 - ascent(f));
+        lv_obj_set_y(WX.temp, 124 - ascent(f));
     }
     lv_label_set_text(WX.temp, b);
     lv_label_set_text(WX.cond, w->err[0] ? w->err : wx_text(w->code, w->is_day));
@@ -1362,20 +1390,34 @@ static void update_weather(deck_data_t *d)
         WX.icon = icon;
         wx_draw(&WXC, icon, WX_BIG, -1);
     }
-    for (int i = 0; i < 5; i++) {
+    // Spanne über alle 4 Tage: jede Zeile zeigt Tief bis Hoch als helle Punkte auf derselben Skala
+    float tmin = 1e9f, tmax = -1e9f;
+    for (int k = 1; k <= WX_DAYS_SHOWN && k < w->days; k++) {
+        if (w->d_min[k] < tmin) tmin = w->d_min[k];
+        if (w->d_max[k] > tmax) tmax = w->d_max[k];
+    }
+    static const char *const wd2[7] = {"SO", "MO", "DI", "MI", "DO", "FR", "SA"};
+    for (int i = 0; i < WX_DAYS_SHOWN; i++) {
         int k = i + 1;
         bool ok = k < w->days;
-        lv_label_set_text(WX.day[i], ok && w->d_wday[k] >= 0 ? wd[w->d_wday[k]] : "");
+        lv_label_set_text(WX.day[i], !ok ? "" : k == 1 ? "MORGEN" : w->d_wday[k] >= 0 ? wd2[w->d_wday[k]] : "");
         wx_draw(&WXD[i], ok ? wx_icon(w->d_code[k], true) : -1, WX_SMALL, -1);
+        memset(WXB[i].px, 0, WXB[i].w * WXB[i].h);
         if (!ok) {
-            lv_label_set_text(WX.dtemp[i], "");
             lv_label_set_text(WX.drain[i], "");
+            lv_label_set_text(WX.dlo[i], "");
+            lv_label_set_text(WX.dhi[i], "");
+            lv_obj_invalidate(WXB[i].cv);
             continue;
         }
         fmt_temp(a1, sizeof(a1), w->d_max[k]);
         fmt_temp(a2, sizeof(a2), w->d_min[k]);
-        snprintf(b, sizeof(b), "%s #5E5E5E %s#", a1, a2);
-        lv_label_set_text(WX.dtemp[i], b);
+        lv_label_set_text(WX.dhi[i], a1);
+        lv_label_set_text(WX.dlo[i], a2);
+        float rg = tmax - tmin > 0.5f ? tmax - tmin : 0.5f;
+        int c0 = (int)lroundf((w->d_min[k] - tmin) / rg * (WX_BAR_N - 1)), c1 = (int)lroundf((w->d_max[k] - tmin) / rg * (WX_BAR_N - 1));
+        for (int c = 0; c < WX_BAR_N; c++) fill8(&WXB[i], c * 4, 0, 3, 3, c >= c0 && c <= c1 ? g8(0xC8) : 0x22);
+        lv_obj_invalidate(WXB[i].cv);
         if (w->d_rain[k] >= 0) snprintf(b, sizeof(b), "\xEF\x81\x83 %d %%", w->d_rain[k]); // Tropfen, Regenwahrscheinlichkeit
         else b[0] = 0;
         lv_label_set_text(WX.drain[i], b);
@@ -1387,11 +1429,11 @@ static void update_weather(deck_data_t *d)
 // wie sich der Kurs seitdem bewegt hat – Prozent und Mini-Kurve aus Punkten, hellgrün gestiegen, pink gefallen –
 // und darüber ihr Alter in Blöcken statt Minuten.
 #define NW_ROWS NEWS_N
-#define NW_Y0 42        // erste Zeile
-#define NW_RH 67        // Zeilenhöhe
-#define NW_TW 344       // Breite der Schlagzeile
-#define NW_CX 376       // Mini-Kurven: x
+#define NW_Y0 44        // erste Zeile
+#define NW_RH 106       // Zeilenhöhe: Alter, Schlagzeile (2 Zeilen), darunter Kurs seit Meldung
+#define NW_TW (W - 2 * MX) // Breite der Schlagzeile
 #define NW_COLS 28      // Spalten der Mini-Kurve (3 px Abstand)
+#define NW_CX (W - MX - NW_COLS * 3) // Mini-Kurven: x, rechts neben der Prozentzahl
 #define NW_LEVELS 6     // Punkte übereinander
 #define NW_PINK0 240    // Palette der Mini-Kurven: 8 Stufen Pink, danach 8 Stufen Grün
 #define NW_GREEN0 248
@@ -1445,7 +1487,7 @@ static void nw_spark(int r, const deck_data_t *d, int64_t ts, int64_t now, doubl
         if (v[k] < mn) mn = v[k];
         if (v[k] > mx) mx = v[k];
     }
-    int base = dir > 0 ? NW_GREEN0 : NW_PINK0, y0 = r * NW_RH + 45;
+    int base = dir > 0 ? NW_GREEN0 : NW_PINK0, y0 = r * NW_RH + 72;
     for (int k = 0; k < NW_COLS; k++) {
         int lv = mx - mn > 1e-6 ? (int)((v[k] - mn) / (mx - mn) * (NW_LEVELS - 1) + 0.5) : NW_LEVELS / 2;
         for (int q = 0; q <= lv; q++)
@@ -1537,9 +1579,9 @@ static void build_news(lv_obj_t *t)
         lv_obj_set_style_text_line_space(NW.title[r], -3, 0);
         lv_label_set_long_mode(NW.title[r], LV_LABEL_LONG_DOT);
         lv_obj_set_size(NW.title[r], NW_TW, 2 * font_g20.line_height - 3);
-        NW.chg[r] = txt(t, W, &font_g20, C_TEXT3, "", 'r', W - MX, top + 39);
+        NW.chg[r] = txt(t, W, &font_g20, C_TEXT3, "", 'l', MX, top + 92);
     }
-    NW.msg = txt(t, W, &font_m14, C_TEXT2, "Lade Schlagzeilen …", 'c', W / 2, 170);
+    NW.msg = txt(t, W, &font_m14, C_TEXT2, "Lade Schlagzeilen …", 'c', W / 2, 240);
 }
 
 static uint32_t v_news, v_news_px;
@@ -1560,22 +1602,25 @@ static void update_news(deck_data_t *d)
 static void build_miner(lv_obj_t *t)
 {
     HB.title = cap(t, W, "BITAXE", 'l', MX, 30);
-    HB.status = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    HB.dot = rect(t, 0, 20, 7, 7, C_PINK);
+    HB.status = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX + 14, 54); // zweite Zeile: Punkt und Adresse
+    HB.dot = rect(t, MX, 44, 7, 7, C_PINK);
     lv_obj_set_style_radius(HB.dot, LV_RADIUS_CIRCLE, 0);
     breathe(HB.dot);
-    HB.hash = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 132), 4);
-    HB.unit = txt(t, W, &font_m20, C_TEXT2, "TH/s", 'l', 0, 132);
-    cell_row(t, HB.cells, 152);
-    HB.legend = txt(t, W, &font_m12, C_TEXT2, "", 'l', MX, 182);
+    HB.hash = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 142), 4);
+    HB.unit = txt(t, W, &font_m20, C_TEXT2, "TH/s", 'l', 0, 142);
+    cell_row(t, HB.cells, 162, 22, 25);
+    HB.legend = txt(t, W, &font_m12, C_TEXT2, "", 'l', MX, 306);
     lv_label_set_recolor(HB.legend, true);
+    lv_label_set_long_mode(HB.legend, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(HB.legend, W - 2 * MX);
+    lv_obj_set_style_text_line_space(HB.legend, 4, 0);
     static const char *tn[3] = {"ASIC", "VR-TEMP.", "LÜFTER"};
     for (int i = 0; i < 3; i++) {
-        int x = MX + i * 148, w = 144;
-        lv_obj_t *p = panel(t, x, 200, w, 100);
-        cap(p, w, tn[i], 'l', 14, 26);
-        HB.val[i] = tight(txt(p, w, &font_g36, C_TEXT, "–", 'l', 12, 76), 1);
-        txt(p, w, &font_m14, C_TEXT2, i == 2 ? "%" : "°C", 'r', w - 14, 76);
+        int w = (W - 2 * MX - 10) / 3;
+        lv_obj_t *p = panel(t, MX + i * (w + 5), 352, w, 96);
+        cap(p, w, tn[i], 'l', 12, 26);
+        HB.val[i] = tight(txt(p, w, &font_g36, C_TEXT, "–", 'l', 10, 66), 1);
+        txt(p, w, &font_m14, C_TEXT2, i == 2 ? "%" : "°C", 'l', 12, 86);
     }
 }
 
@@ -1642,32 +1687,31 @@ static void cost_render(void)
 static void build_cost(lv_obj_t *t)
 {
     cap(t, W, "MINING-KOSTEN", 'l', MX, 30);
-    KS.status = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    KS.dot = rect(t, 0, 20, 7, 7, C_PINK);
+    KS.status = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX + 14, 54); // zweite Zeile: Punkt und Adresse
+    KS.dot = rect(t, MX, 44, 7, 7, C_PINK);
     lv_obj_set_style_radius(KS.dot, LV_RADIUS_CIRCLE, 0);
     breathe(KS.dot);
-    KS.watt = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 132), 4);
-    KS.unit = txt(t, W, &font_m20, C_TEXT2, "W", 'l', 0, 132);
-    // Strompreis (einstellbar auf der Browser-Seite)
-    cap(t, W, "STROMPREIS", 'r', W - MX, 66);
-    KS.price = tight(txt(t, W, &font_g26, C_TEXT, "", 'r', W - MX, 100), 1);
-    KS.ticket = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 132);
+    KS.watt = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 138), 4);
+    KS.unit = txt(t, W, &font_m20, C_TEXT2, "W", 'l', 0, 138);
+    // Strompreis (einstellbar auf der Browser-Seite) und das Lotterielos
+    cap(t, W, "STROMPREIS", 'l', MX, 180);
+    KS.price = tight(txt(t, W, &font_g26, C_TEXT, "", 'r', W - MX, 182), 1);
+    KS.ticket = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 204);
     lv_label_set_recolor(KS.ticket, true);
     static const char *tn[3] = {"PRO TAG", "PRO MONAT", "PRO JAHR"};
-    for (int i = 0; i < 3; i++) {
-        int x = MX + i * 148, w = 144;
-        lv_obj_t *p = panel(t, x, 148, w, 88);
-        cap(p, w, tn[i], 'l', 14, 22);
-        KS.cost[i] = tight(txt(p, w, &font_g36, C_TEXT, "–", 'l', 12, 58), 1);
-        txt(p, w, &font_m14, C_TEXT2, "€", 'r', w - 14, 58);
-        KS.kwh[i] = txt(p, w, &font_m12, C_TEXT3, "", 'l', 14, 76);
+    int w = W - 2 * MX;
+    for (int i = 0; i < 3; i++) { // je Zeile: Zeitraum und kWh links, Kosten rechts
+        lv_obj_t *p = panel(t, MX, 216 + i * 52, w, 48);
+        cap(p, w, tn[i], 'l', 14, 20);
+        KS.kwh[i] = txt(p, w, &font_m12, C_TEXT3, "", 'l', 14, 38);
+        KS.cost[i] = tight(txt(p, w, &font_g36, C_TEXT, "–", 'r', w - 30, 38), 1);
+        txt(p, w, &font_m14, C_TEXT2, "€", 'r', w - 12, 38);
     }
-    for (int i = 0; i < 2; i++) {
-        int x = MX + i * 222, w = 218;
-        lv_obj_t *p = panel(t, x, 244, w, 60);
-        KS.e_title[i] = cap(p, w, i ? "GESAMT" : "VERBRAUCHT HEUTE", 'l', 14, 22);
-        KS.e_val[i] = tight(txt(p, w, &font_g26, C_TEXT, "–", 'l', 12, 48), 1);
-        KS.e_cost[i] = txt(p, w, &font_m14, C_TEXT2, "", 'r', w - 14, 48);
+    for (int i = 0; i < 2; i++) { // gezählter Verbrauch: Bezeichnung und kWh links, Kosten rechts
+        lv_obj_t *p = panel(t, MX, 374 + i * 52, w, 48);
+        KS.e_title[i] = cap(p, w, i ? "GESAMT" : "VERBRAUCHT HEUTE", 'l', 14, 20);
+        KS.e_val[i] = txt(p, w, &font_m12, C_TEXT3, "", 'l', 14, 38);
+        KS.e_cost[i] = tight(txt(p, w, &font_g26, C_TEXT, "–", 'r', w - 12, 36), 1);
     }
     cost_render();
 }
@@ -1790,10 +1834,13 @@ static void build_halving(lv_obj_t *t)
     lv_obj_clear_flag(HG.drop, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(HG.drop, LV_OBJ_FLAG_HIDDEN);
     HG.head = cap(t, W, "BLÖCKE BIS ZUM HALVING", 'l', MX, 30);
-    HG.reward = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    HG.num = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 120), 4);
-    HG.sub = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 146);
-    HG.pct = txt(t, W, &font_m14, C_PINK, "", 'r', W - MX, 300);
+    HG.num = tight(txt(t, W, &font_g72, C_TEXT, "–", 'l', MX - 4, 112), 3);
+    HG.sub = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 142);
+    lv_label_set_long_mode(HG.sub, LV_LABEL_LONG_WRAP); // zwei Zeilen: Zielblock, Datum und Tage
+    lv_obj_set_width(HG.sub, W - 2 * MX);
+    lv_obj_set_style_text_line_space(HG.sub, 4, 0);
+    HG.reward = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 194);
+    HG.pct = txt(t, W, &font_m14, C_PINK, "", 'r', W - MX, 466);
     for (int i = 0; i < HG_GRAINS; i++) hg_grain_go(HG.grain[i], i * 450);
 }
 
@@ -1845,9 +1892,9 @@ static void update_halving(deck_data_t *d)
 // ---- 11 Share-Lotterie: jeder gefundene Hash fällt als Punkt in ein Histogramm (log. Skala).
 // Links häufige kleine Shares, rechts seltene große, ganz rechts in Pink: der Block.
 #define LT_X MX
-#define LT_Y 118
-#define LT_W 440
-#define LT_H 136
+#define LT_Y 196
+#define LT_W 280
+#define LT_H 196
 #define LT_LMIN 2.0 // 10^2
 static canvas_t LC;
 static struct {
@@ -1919,17 +1966,19 @@ static void build_lottery(lv_obj_t *t)
     breathe(L.dot);
     static const char *cn[3] = {"LETZTER HASH", "BESTER SEIT START", "PRO MINUTE"};
     lv_obj_t **vals[3] = {&L.last, &L.best, &L.rate};
-    for (int i = 0; i < 3; i++) {
-        int x = MX + i * 148;
-        cap(t, W, cn[i], 'l', x, 62);
-        *vals[i] = tight(txt(t, W, &font_g36, i == 1 ? C_PINK : C_TEXT, "–", 'l', x - 1, 100), 1);
+    for (int i = 0; i < 3; i++) { // je Zeile: Bezeichnung links, Wert rechts
+        cap(t, W, cn[i], 'l', MX, 78 + i * 46);
+        *vals[i] = tight(txt(t, W, &font_g36, i == 1 ? C_PINK : C_TEXT, "–", 'r', W - MX, 82 + i * 46), 1);
     }
     canvas_create(&LC, t, LT_X, LT_Y, LT_W, LT_H);
     static const char *ax[5] = {"1K", "1M", "1G", "1T", "1P"};
     for (int i = 0; i < 5; i++) L.axis[i] = txt(t, W, &font_m12, C_TEXT3, ax[i], 'c', 0, LT_Y + LT_H + 16);
     L.net = txt(t, W, &font_m12, C_PINK, "", 'r', W - MX, LT_Y + LT_H + 16);
-    L.foot = txt(t, W, &font_m12, C_TEXT2, "", 'l', MX, 306);
+    L.foot = txt(t, W, &font_m12, C_TEXT2, "", 'l', MX, 438);
     lv_label_set_recolor(L.foot, true);
+    lv_label_set_long_mode(L.foot, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(L.foot, W - 2 * MX);
+    lv_obj_set_style_text_line_space(L.foot, 4, 0);
     L.drop = rect(t, 0, 0, 4, 4, C_PINK);
     lv_obj_add_flag(L.drop, LV_OBJ_FLAG_HIDDEN);
 }
@@ -2025,7 +2074,9 @@ static void update_price(deck_data_t *d)
     v_price = d->price_ver;
     char b[48], n[24];
     double px = g_settings.currency ? d->eur : d->usd, pchg = g_settings.currency ? d->chg24_eur : d->chg24;
-    fit_big(A.px.lbl, px, MX - 6, 150);
+    fit_big(A.px.lbl, px, MX - 5, 146);
+    fit_big(B.usd.lbl, d->usd, MX - 5, 138);
+    fit_big(B.eur.lbl, d->eur, MX - 5, 318);
     tween_to(&A.px, px);
     tween_to(&B.usd, d->usd);
     tween_to(&B.eur, d->eur);
@@ -2043,6 +2094,12 @@ static void update_price(deck_data_t *d)
     if (px > 0) {
         fmt_de(b, sizeof(b), 1e8 / px, 0);
         lv_label_set_text(E.sats, b);
+    }
+    for (int i = 0; i < 2; i++) {
+        double p2 = i ? d->eur : d->usd;
+        if (p2 <= 0) continue;
+        fmt_de(b, sizeof(b), 1e8 / p2, 0);
+        lv_label_set_text(B.sats[i], b);
     }
     snprintf(b, sizeof(b), "SATS / 1 %s", settings_cur());
     lv_label_set_text(E.sats_t, b);
@@ -2153,8 +2210,10 @@ static void update_network(deck_data_t *d)
     uint32_t next = (d->height / 210000 + 1) * 210000;
     fmt_de(n, sizeof(n), next - d->height, 0);
     fmt_de(n2, sizeof(n2), subsidy_at(next), 4);
-    snprintf(b, sizeof(b), "Halving in %s Blöcken · danach %s BTC", n, n2);
+    snprintf(b, sizeof(b), "%s Blöcke", n);
     lv_label_set_text(D.halving, b);
+    snprintf(b, sizeof(b), "%s BTC", n2);
+    lv_label_set_text(D.reward, b);
     double px = g_settings.currency ? d->eur : d->usd;
     int fees[3] = {d->fee_hour, d->fee_half, d->fee_fast};
     for (int i = 0; i < 3; i++) {
@@ -2181,9 +2240,10 @@ static void update_age(deck_data_t *d)
     if (!d->blocks_n || !net_time_valid()) return;
     int64_t s = time(NULL) - d->blocks[0].timestamp;
     char b[96];
-    if (s < 60) snprintf(b, sizeof(b), "Letzter Block gerade eben · %s", d->blocks[0].pool);
-    else snprintf(b, sizeof(b), "Letzter Block vor %d Min · %s", (int)(s / 60), d->blocks[0].pool);
+    if (s < 60) strlcpy(b, "gerade eben", sizeof(b));
+    else snprintf(b, sizeof(b), "vor %d Min", (int)(s / 60));
     if (strcmp(lv_label_get_text(D.age), b)) lv_label_set_text(D.age, b);
+    if (strcmp(lv_label_get_text(D.pool), d->blocks[0].pool)) lv_label_set_text(D.pool, d->blocks[0].pool);
     block_card_age();
 }
 
@@ -2202,7 +2262,6 @@ static void update_miner(deck_data_t *d)
     else { lv_label_set_text(HB.status, "DEMO"); dc = C_TEXT3; }
     lv_obj_set_style_bg_color(HB.dot, dc, 0);
     lv_obj_update_layout(HB.status);
-    lv_obj_set_x(HB.dot, lv_obj_get_x(HB.status) - 14);
     fmt_de(n1, sizeof(n1), m->hashrate_gh / 1000, 2);
     lv_label_set_text(HB.hash, n1);
     lv_obj_update_layout(HB.hash);
@@ -2237,7 +2296,6 @@ static void update_cost(deck_data_t *d)
     else { lv_label_set_text(KS.status, "DEMO"); dc = C_TEXT3; }
     lv_obj_set_style_bg_color(KS.dot, dc, 0);
     lv_obj_update_layout(KS.status);
-    lv_obj_set_x(KS.dot, lv_obj_get_x(KS.status) - 14);
     KS.power = m->power;
     KS.btc = d->price_ok ? d->eur : 0;
     KS.e_wh = d->energy_wh;
@@ -2283,16 +2341,18 @@ static void toast_hide_cb(lv_event_t *e) { lv_obj_add_flag(s_toast, LV_OBJ_FLAG_
 
 static void toast_create(void)
 {
-    s_toast = panel(lv_layer_top(), 40, 104, 400, 112);
+    s_toast = panel(lv_layer_top(), MX, 176, W - 2 * MX, 112);
     lv_obj_set_style_bg_color(s_toast, C_PANEL, 0);
     lv_obj_set_style_radius(s_toast, 14, 0);
     lv_obj_set_style_border_color(s_toast, C_PINK, 0);
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_event_cb(s_toast, toast_hide_cb, LV_EVENT_CLICKED, NULL);
-    s_toast_t = txt(s_toast, 400, &font_m14, C_PINK, "", 'l', 22, 36);
+    s_toast_t = txt(s_toast, W - 2 * MX, &font_m14, C_PINK, "", 'l', 20, 36);
     lv_obj_set_style_text_letter_space(s_toast_t, 2, 0);
-    s_toast_m = txt(s_toast, 400, &font_g26, C_TEXT, "", 'l', 22, 80);
+    s_toast_m = txt(s_toast, W - 2 * MX, &font_g20, C_TEXT, "", 'l', 20, 76);
+    lv_label_set_long_mode(s_toast_m, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(s_toast_m, W - 2 * MX - 40);
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2320,12 +2380,13 @@ static void toast_tick(void)
 // Jeder Block ist sein Porträt: die 64 Hex-Ziffern seines Hashes als 8 × 8 Zellen, 0 = dunkel … F = hell.
 // Die dunklen Reihen oben sind die führenden Nullen – der sichtbare Arbeitsnachweis.
 #define BA_N 6                            // Plätze in der Kette (der letzte ist der nächste Block)
-#define BA_SZ 48                          // Kantenlänge eines Blocks: 8 × 8 Zellen à 6 px
+#define BA_SZ 40                          // Kantenlänge eines Blocks: 8 × 8 Zellen à 5 px
 #define BA_CELL (BA_SZ / 8)
-#define BA_PITCH 72
-#define BA_X0 ((W - BA_N * BA_PITCH) / 2)
-#define BA_Y 82
-#define BA_NUM_Y 236                      // Grundlinie der Blockhöhe
+#define BA_PITCH 46                       // Hochformat: die Kette läuft nach unten, oben der freie Platz
+#define BA_Y0 194
+#define BA_NUM_Y 118                      // Grundlinie der Blockhöhe
+// Lage eines Platzes: der nächste Block (i = BA_N - 1) oben, darunter der neueste, unten der älteste
+#define BA_YPOS(i) (BA_Y0 + ((BA_N - 1) - (i)) * BA_PITCH)
 #define BA_LS 3                           // engere Laufweite der großen Zahl
 static struct {
     lv_obj_t *title, *time, *info, *pre, *num_box, *old_n, *new_n, *link[BA_N - 1];
@@ -2333,6 +2394,17 @@ static struct {
     canvas_t cv[BA_N];
     int64_t ts;                           // Zeitstempel des neuesten Blocks
 } BA;
+
+// Höhe und, wenn bekannt, Pool eines Blocks als Beschriftung neben seinem Porträt
+static void ba_label(lv_obj_t *l, uint32_t height)
+{
+    for (int i = 0; i < s_blk_n; i++)
+        if (s_blk[i].height == height && s_blk[i].pool[0]) {
+            lv_label_set_text_fmt(l, "%u  ·  %s", (unsigned)height, s_blk[i].pool);
+            return;
+        }
+    lv_label_set_text_fmt(l, "%u", (unsigned)height);
+}
 
 // s_blk: die zuletzt geladenen Blöcke (für die Porträts), neuester zuerst
 static const uint8_t *blk_hash(uint32_t height)
@@ -2355,7 +2427,6 @@ static void ba_paint(canvas_t *c, uint32_t height, bool fresh)
     lv_obj_invalidate(c->cv);
 }
 
-static void ba_x(void *o, int32_t v) { lv_obj_set_x(o, v); }
 static void ba_y(void *o, int32_t v) { lv_obj_set_y(o, v); }
 static void ba_fade(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
 static void ba_link(void *o, int32_t v) { lv_obj_set_style_bg_color(o, lv_color_mix(C_LINE2, C_PINK, (uint8_t)v), 0); }
@@ -2386,21 +2457,21 @@ static void ba_stop(void)
 static void build_newblock(lv_obj_t *t)
 {
     BA.title = cap(t, W, "NEUER BLOCK", 'l', MX, 30);
-    BA.time = txt(t, W, &font_m14, C_TEXT2, "", 'r', W - MX, 30);
-    // Verbindungen zwischen den Plätzen und ein leerer Platz für den nächsten Block
+    BA.time = txt(t, W, &font_m12, C_TEXT2, "", 'r', W - MX, 30);
+    // Verbindungen zwischen den Plätzen und oben ein leerer Platz für den nächsten Block
     for (int i = 0; i < BA_N - 1; i++)
-        BA.link[i] = rect(t, BA_X0 + i * BA_PITCH + 12 + BA_SZ, BA_Y + BA_SZ / 2 - 1, BA_PITCH - BA_SZ, 2, C_LINE2);
-    lv_obj_t *slot = rect(t, BA_X0 + (BA_N - 1) * BA_PITCH + 12, BA_Y, BA_SZ - 1, BA_SZ - 1, C_BG);
+        BA.link[i] = rect(t, MX + BA_SZ / 2 - 1, BA_YPOS(i + 1) + BA_SZ, 2, BA_PITCH - BA_SZ, C_LINE2);
+    lv_obj_t *slot = rect(t, MX, BA_YPOS(BA_N - 1), BA_SZ - 1, BA_SZ - 1, C_BG);
     lv_obj_set_style_border_width(slot, 1, 0);
     lv_obj_set_style_border_color(slot, C_LINE2, 0);
     lv_obj_set_style_radius(slot, 2, 0);
-    for (int i = 0; i < BA_N; i++) {
-        BA.box[i] = rect(t, BA_X0 + i * BA_PITCH, BA_Y, BA_PITCH, BA_SZ + 26, C_BG);
-        lv_obj_set_style_bg_opa(BA.box[i], LV_OPA_TRANSP, 0);
+    txt(t, W, &font_m12, C_TEXT3, "nächster Block", 'l', MX + BA_SZ + 14, BA_YPOS(BA_N - 1) + BA_SZ / 2 + 4);
+    for (int i = 0; i < BA_N; i++) { // je Platz: Porträt links, Höhe und Pool rechts daneben
+        BA.box[i] = rect(t, MX, BA_YPOS(i), W - 2 * MX, BA_SZ, C_BG);
         lv_obj_set_style_opa(BA.box[i], LV_OPA_TRANSP, 0);
         lv_obj_clear_flag(BA.box[i], LV_OBJ_FLAG_CLICKABLE);
-        canvas_create(&BA.cv[i], BA.box[i], 12, 0, BA_SZ, BA_SZ);
-        BA.lbl[i] = txt(BA.box[i], BA_PITCH, &font_m12, C_TEXT3, "", 'c', BA_PITCH / 2, BA_SZ + 20);
+        canvas_create(&BA.cv[i], BA.box[i], 0, 0, BA_SZ, BA_SZ);
+        BA.lbl[i] = txt(BA.box[i], W - 2 * MX, &font_m14, C_TEXT3, "", 'l', BA_SZ + 14, BA_SZ / 2 + 5);
     }
     // Blockhöhe: gleicher Anfang fest, die geänderten Ziffern rollen in einem Fenster
     const lv_font_t *f = &font_g72;
@@ -2409,7 +2480,10 @@ static void build_newblock(lv_obj_t *t)
     lv_obj_clear_flag(BA.num_box, LV_OBJ_FLAG_CLICKABLE);
     BA.old_n = tight(txt(BA.num_box, W, f, C_TEXT, "", 'l', 0, ascent(f)), BA_LS);
     BA.new_n = tight(txt(BA.num_box, W, f, C_PINK, "", 'l', 0, ascent(f)), BA_LS);
-    BA.info = txt(t, W, &font_m14, C_TEXT2, "", 'c', W / 2, 282);
+    BA.info = txt(t, W, &font_m14, C_TEXT2, "", 'c', W / 2, 150);
+    lv_label_set_long_mode(BA.info, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(BA.info, W - 2 * MX);
+    lv_obj_set_style_text_align(BA.info, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 // Zählwerk: gleicher Anfang steht, der Rest rollt von old_h auf new_h (gleich = nur anzeigen)
@@ -2445,7 +2519,7 @@ static void ba_info(const char *pool, uint32_t tx, double reward, int64_t ts)
     int o = snprintf(b, sizeof(b), "%s", pool && pool[0] ? pool : "Unbekannter Pool");
     if (tx) {
         fmt_de(n, sizeof(n), tx, 0);
-        o += snprintf(b + o, sizeof(b) - o, " · %s Transaktionen", n);
+        o += snprintf(b + o, sizeof(b) - o, " · %s Tx", n);
     }
     if (reward > 0) {
         fmt_de(n, sizeof(n), reward, 3);
@@ -2480,11 +2554,11 @@ static void block_card_set(uint32_t h, const char *pool, uint32_t tx, double rew
     for (int i = 0; i < BA_N; i++) {
         bool on = i < BA_N - 1;
         uint32_t hh = h - (BA_N - 2) + i;
-        lv_obj_set_pos(BA.box[i], BA_X0 + i * BA_PITCH, BA_Y);
+        lv_obj_set_pos(BA.box[i], MX, BA_YPOS(i));
         lv_obj_set_style_opa(BA.box[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         if (!on) continue;
         ba_paint(&BA.cv[i], hh, i == BA_N - 2);
-        lv_label_set_text_fmt(BA.lbl[i], "%u", (unsigned)hh);
+        ba_label(BA.lbl[i], hh);
         lv_obj_set_style_text_color(BA.lbl[i], i == BA_N - 2 ? C_PINK : C_TEXT3, 0);
     }
     for (int i = 0; i < BA_N - 1; i++) lv_obj_set_style_bg_color(BA.link[i], C_LINE2, 0);
@@ -2500,10 +2574,10 @@ static void block_anim_show(uint32_t old_h, uint32_t new_h, const char *pool, ui
     for (int i = 0; i < BA_N; i++) {
         bool fresh = i == BA_N - 1;
         uint32_t hh = new_h - (BA_N - 1) + i;
-        lv_obj_set_pos(BA.box[i], BA_X0 + i * BA_PITCH, fresh ? -BA_SZ - 40 : BA_Y);
+        lv_obj_set_pos(BA.box[i], MX, fresh ? -BA_SZ - 40 : BA_YPOS(i));
         lv_obj_set_style_opa(BA.box[i], LV_OPA_COVER, 0);
         ba_paint(&BA.cv[i], hh, fresh);
-        lv_label_set_text_fmt(BA.lbl[i], "%u", (unsigned)hh);
+        ba_label(BA.lbl[i], hh);
         lv_obj_set_style_text_color(BA.lbl[i], fresh ? C_PINK : C_TEXT3, 0);
     }
     for (int i = 0; i < BA_N - 1; i++) lv_obj_set_style_bg_color(BA.link[i], C_LINE2, 0);
@@ -2511,17 +2585,14 @@ static void block_anim_show(uint32_t old_h, uint32_t new_h, const char *pool, ui
     lv_obj_set_style_text_color(BA.new_n, C_PINK, 0);
     ba_info(pool, tx, reward, ts);
     int lh = font_g72.line_height;
-    // 1. der neue Block fällt auf seinen Platz
-    ba_anim(BA.box[BA_N - 1], ba_y, -BA_SZ - 40, BA_Y, 350, 700, lv_anim_path_bounce, true);
+    // 1. der neue Block fällt oben auf den freien Platz
+    ba_anim(BA.box[BA_N - 1], ba_y, -BA_SZ - 40, BA_YPOS(BA_N - 1), 350, 700, lv_anim_path_bounce, true);
     // 2. Verbindung leuchtet auf, die Höhe rollt hoch
     ba_anim(BA.link[BA_N - 2], ba_link, 0, 255, 1000, 1400, lv_anim_path_ease_out, false);
     ba_anim(BA.old_n, ba_y, 0, -lh, 1050, 520, lv_anim_path_ease_out, true);
     ba_anim(BA.new_n, ba_y, lh, 0, 1050, 520, lv_anim_path_ease_out, true);
-    // 3. die Kette rückt weiter, der älteste Block verschwindet links; die neue Ziffer wird wieder hell
-    for (int i = 0; i < BA_N; i++) {
-        int x = BA_X0 + i * BA_PITCH;
-        ba_anim(BA.box[i], ba_x, x, x - BA_PITCH, 3000, 650, NULL, false);
-    }
+    // 3. die Kette rückt nach unten, der älteste Block verschwindet unten; die neue Ziffer wird wieder hell
+    for (int i = 0; i < BA_N; i++) ba_anim(BA.box[i], ba_y, BA_YPOS(i), BA_YPOS(i) + BA_PITCH, 3000, 650, NULL, false);
     ba_anim(BA.box[0], ba_fade, LV_OPA_COVER, LV_OPA_TRANSP, 3000, 450, NULL, false);
     ba_anim(BA.new_n, ba_numcol, 0, 255, 4200, 900, NULL, false);
 }
@@ -2605,12 +2676,11 @@ static void build_update_screen(void)
     lv_obj_add_flag(U.scr, LV_OBJ_FLAG_CLICKABLE);
     cap(U.scr, W, "SOFTWARE-UPDATE", 'l', MX, 30);
     U.ver = tight(txt(U.scr, W, &font_g36, C_TEXT, "", 'l', MX - 1, 150), 1);
-    for (int i = 0; i < 55; i++) {
-        U.cells[i] = rect(U.scr, MX + i * 8, 176, 6, 6, C_LINE);
-        lv_obj_set_style_radius(U.cells[i], 1, 0);
-    }
-    U.pct = txt(U.scr, W, &font_m14, C_PINK, "", 'l', MX, 216);
-    txt(U.scr, W, &font_m14, C_TEXT2, "Bitte nicht ausschalten. Das Display startet danach neu.", 'l', MX, 300);
+    cell_row(U.scr, U.cells, 176, 22, 25);
+    U.pct = txt(U.scr, W, &font_m14, C_PINK, "", 'l', MX, 336);
+    lv_obj_t *hint = txt(U.scr, W, &font_m14, C_TEXT2, "Bitte nicht ausschalten. Das Display startet danach neu.", 'l', MX, 380);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(hint, W - 2 * MX);
     lv_obj_add_flag(U.scr, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2697,12 +2767,13 @@ static void toggle_cb(lv_event_t *e)
 }
 
 // Einstellungs-Kachel mit Beschriftung, Wert und Schalter
+#define CFG_TW 137 // Kachel in den Einstellungen: 2 Spalten
 static void toggle_tile(toggle_t *t, lv_obj_t *p, int x, int y, const char *title, const char *t_on, const char *t_off, bool on, void (*cb)(bool))
 {
-    lv_obj_t *pn = panel(p, x, y, 144, 78);
-    cap(pn, 144, title, 'l', 12, 24);
-    t->val = txt(pn, 144, &font_g20, C_TEXT, "", 'l', 12, 60);
-    t->track = rect(pn, 144 - 12 - 44, 40, 44, 26, C_LINE);
+    lv_obj_t *pn = panel(p, x, y, CFG_TW, 78);
+    cap(pn, CFG_TW, title, 'l', 12, 24);
+    t->val = txt(pn, CFG_TW, &font_g20, C_TEXT, "", 'l', 12, 60);
+    t->track = rect(pn, CFG_TW - 12 - 44, 40, 44, 26, C_LINE);
     lv_obj_set_style_radius(t->track, LV_RADIUS_CIRCLE, 0);
     lv_obj_add_flag(t->track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(t->track, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -2796,12 +2867,12 @@ static lv_obj_t *round_btn(lv_obj_t *p, int x, int y, int d, const char *s, cons
 
 static lv_obj_t *stepper_tile(lv_obj_t *p, int x, int y, const char *title, int code_minus)
 {
-    lv_obj_t *pn = panel(p, x, y, 144, 78);
-    cap(pn, 144, title, 'l', 12, 24);
-    lv_obj_t *v = txt(pn, 144, &font_g20, C_TEXT, "", 'l', 12, 60);
-    lv_obj_t *m = round_btn(pn, 144 - 12 - 26 - 6 - 26, 39, 26, "–", &font_m20);
+    lv_obj_t *pn = panel(p, x, y, CFG_TW, 78);
+    cap(pn, CFG_TW, title, 'l', 12, 24);
+    lv_obj_t *v = txt(pn, CFG_TW, &font_g20, C_TEXT, "", 'l', 12, 60);
+    lv_obj_t *m = round_btn(pn, CFG_TW - 12 - 26 - 6 - 26, 39, 26, "–", &font_m20);
     lv_obj_add_event_cb(m, step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)code_minus);
-    lv_obj_t *pl = round_btn(pn, 144 - 12 - 26, 39, 26, "+", &font_m20);
+    lv_obj_t *pl = round_btn(pn, CFG_TW - 12 - 26, 39, 26, "+", &font_m20);
     lv_obj_add_event_cb(pl, step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(code_minus + 1));
     return v;
 }
@@ -2836,7 +2907,7 @@ static void open_cfg(void)
     } else {
         snprintf(qr, sizeof(qr), "http://%s", ip[0] ? ip : "192.168.4.1");
         lv_label_set_text(s_cfg_l1, "QR-Code scannen oder im Browser öffnen:");
-        snprintf(b, sizeof(b), "%s.local  ·  %s", DECK_HOSTNAME, ip[0] ? ip : "–");
+        snprintf(b, sizeof(b), "%s.local · %s", DECK_HOSTNAME, ip[0] ? ip : "–");
         lv_label_set_text(s_cfg_l2, b);
     }
     lv_qrcode_update(s_qr, qr, strlen(qr));
@@ -2849,10 +2920,11 @@ static void open_cfg(void)
 static lv_obj_t *s_menu_sw[DECK_CARDS], *s_menu_knob[DECK_CARDS], *s_menu_name[DECK_CARDS], *s_menu_num[DECK_CARDS];
 
 // Kartenmenü: Kachel halten und ziehen ordnet die Karten um; die anderen rücken während des Ziehens nach
-#define MENU_PITCH_X 148
-#define MENU_PITCH_Y 52
-#define MENU_TW 144
-#define MENU_TH 48
+#define MENU_COLS 2                     // Hochformat: 2 Spalten × 7 Reihen
+#define MENU_PITCH_X 142
+#define MENU_PITCH_Y 58
+#define MENU_TW 138
+#define MENU_TH 52
 #define MENU_Y0 10
 static struct {
     bool on;
@@ -2886,7 +2958,7 @@ static void menu_layout(bool anim)
         lv_label_set_text_fmt(s_menu_num[id], "%02d", p + 1);
         if (MV.on && id == MV.id) continue;
         lv_obj_t *t = s_menu_tile[id];
-        int x = MX + (p % 3) * MENU_PITCH_X, y = MENU_Y0 + (p / 3) * MENU_PITCH_Y;
+        int x = MX + (p % MENU_COLS) * MENU_PITCH_X, y = MENU_Y0 + (p / MENU_COLS) * MENU_PITCH_Y;
         lv_anim_del(t, mv_x);
         lv_anim_del(t, mv_y);
         if (anim) {
@@ -2920,14 +2992,14 @@ static void menu_drag_cb(lv_event_t *e)
         lv_obj_set_style_bg_color(t, lv_color_hex(0x1C1C1C), LV_STATE_PRESSED); // angehoben: heller
     } else if (code == LV_EVENT_PRESSING && MV.on && MV.id == id) {
         int x = p.x - MV.off.x, y = p.y - MV.off.y;
-        int ymax = MENU_Y0 + ((DECK_CARDS - 1) / 3) * MENU_PITCH_Y;
+        int ymax = MENU_Y0 + ((DECK_CARDS - 1) / MENU_COLS) * MENU_PITCH_Y;
         x = x < 0 ? 0 : x > W - MENU_TW ? W - MENU_TW : x;
         y = y < 0 ? 0 : y > ymax ? ymax : y;
         lv_obj_set_pos(t, x, y);
         // Ziel: der Platz unter der Mitte der Kachel
         int col = (x + MENU_TW / 2 - MX) / MENU_PITCH_X, row = (y + MENU_TH / 2 - MENU_Y0) / MENU_PITCH_Y;
-        col = col < 0 ? 0 : col > 2 ? 2 : col;
-        int slot = row * 3 + col;
+        col = col < 0 ? 0 : col > MENU_COLS - 1 ? MENU_COLS - 1 : col;
+        int slot = row * MENU_COLS + col;
         if (slot >= DECK_CARDS) slot = DECK_CARDS - 1;
         if (slot != MV.slot) {
             if (slot > MV.slot) memmove(MV.order + MV.slot, MV.order + MV.slot + 1, slot - MV.slot);
@@ -2964,7 +3036,7 @@ static void menu_drag_test(bool on)
         lv_obj_move_foreground(t);
         lv_obj_set_style_border_color(t, C_PINK, 0);
         lv_obj_set_style_bg_color(t, lv_color_hex(0x1C1C1C), 0);
-        lv_obj_set_pos(t, MX + MENU_PITCH_X + 26, MENU_Y0 + MENU_PITCH_Y + 12);
+        lv_obj_set_pos(t, MX + 26, MENU_Y0 + 2 * MENU_PITCH_Y + 12);
     } else lv_obj_set_style_bg_color(t, C_BG, 0);
     menu_layout(false);
     menu_refresh();
@@ -3018,7 +3090,7 @@ static void menu_item_cb(lv_event_t *e)
 // Untere Leiste: runder Knopf links, Helligkeit, Schließen
 static void bottom_bar(lv_obj_t *p, int si, bool gear)
 {
-    lv_obj_t *l = round_btn(p, MX, 280, 34, gear ? LV_SYMBOL_SETTINGS : NULL, &font_m16);
+    lv_obj_t *l = round_btn(p, MX, H - 46, 34, gear ? LV_SYMBOL_SETTINGS : NULL, &font_m16);
     if (!gear) {
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 3; c++) {
@@ -3027,10 +3099,10 @@ static void bottom_bar(lv_obj_t *p, int si, bool gear)
             }
     }
     lv_obj_add_event_cb(l, gear ? to_cfg_cb : to_menu_cb, LV_EVENT_CLICKED, NULL);
-    cap(p, W, "HELLIGKEIT", 'l', 70, 302);
+    cap(p, W, "HELLIGKEIT", 'l', 70, H - 32);
     lv_obj_t *sl = lv_slider_create(p);
-    lv_obj_set_pos(sl, 160, 295);
-    lv_obj_set_size(sl, 236, 4);
+    lv_obj_set_pos(sl, 70, H - 22);
+    lv_obj_set_size(sl, W - 70 - 70, 4);
     lv_slider_set_range(sl, 5, 100);
     lv_slider_set_value(sl, g_settings.brightness, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(sl, C_LINE, LV_PART_MAIN);
@@ -3043,7 +3115,7 @@ static void bottom_bar(lv_obj_t *p, int si, bool gear)
     lv_obj_add_event_cb(sl, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(sl, slider_cb, LV_EVENT_RELEASED, NULL);
     s_slider[si] = sl;
-    lv_obj_t *x = round_btn(p, W - MX - 34, 280, 34, LV_SYMBOL_CLOSE, &font_m16);
+    lv_obj_t *x = round_btn(p, W - MX - 34, H - 46, 34, LV_SYMBOL_CLOSE, &font_m16);
     lv_obj_add_event_cb(x, close_cb, LV_EVENT_CLICKED, NULL);
 }
 
@@ -3077,22 +3149,25 @@ static void build_overlays(void)
     lv_obj_clear_flag(qb, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_clear_flag(s_qr, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(qb, pin_reset_cb, LV_EVENT_ALL, NULL);
-    txt(s_cfg, W, &font_g26, C_TEXT, "Einstellungen", 'l', 120, 40);
+    txt(s_cfg, W, &font_g26, C_TEXT, "Einstellungen", 'l', 118, 40);
     lv_obj_t *pl;
-    s_upd_pill = pill(s_cfg, W - MX - 150, 12, 150, 26, "", &pl);
+    int pw = W - MX - 118;
+    s_upd_pill = pill(s_cfg, 118, 58, pw, 26, "", &pl);
     lv_obj_del(pl);
-    s_upd_lbl = txt(s_upd_pill, 150, &font_m12, C_TEXT, "", 'c', 75, 17);
+    s_upd_lbl = txt(s_upd_pill, pw, &font_m12, C_TEXT, "", 'c', pw / 2, 17);
     lv_obj_set_style_text_letter_space(s_upd_lbl, 1, 0);
     lv_obj_add_event_cb(s_upd_pill, upd_cb, LV_EVENT_CLICKED, NULL);
-    s_cfg_l1 = txt(s_cfg, W, &font_m12, C_TEXT2, "", 'l', 120, 66);
-    s_cfg_l2 = txt(s_cfg, W, &font_m14, C_PINK, "", 'l', 120, 88);
-    static const int xs[3] = {MX, MX + 148, MX + 296};
-    toggle_tile(&T_cur, s_cfg, xs[0], 108, "WÄHRUNG", "USD", "EUR", g_settings.currency == 0, on_cur);
-    toggle_tile(&T_alarm, s_cfg, xs[1], 108, "PREISALARM", "EIN", "AUS", g_settings.alarm_on, on_alarm);
-    s_rot_val = stepper_tile(s_cfg, xs[2], 108, "SEITENWECHSEL", 0);
-    toggle_tile(&T_night, s_cfg, xs[0], 192, "NACHTMODUS", "EIN", "AUS", g_settings.night_on, on_night);
-    toggle_tile(&T_regie, s_cfg, xs[1], 192, "REGIE", "EIN", "AUS", g_settings.regie_on, on_regie);
-    s_range_val = stepper_tile(s_cfg, xs[2], 192, "CHART", 2);
+    s_cfg_l1 = txt(s_cfg, W, &font_m12, C_TEXT2, "", 'l', MX, 124);
+    s_cfg_l2 = txt(s_cfg, W, &font_m14, C_PINK, "", 'l', MX, 148);
+    lv_label_set_long_mode(s_cfg_l2, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(s_cfg_l2, W - 2 * MX);
+    static const int xs[2] = {MX, W - MX - CFG_TW}, ys[3] = {176, 262, 348};
+    toggle_tile(&T_cur, s_cfg, xs[0], ys[0], "WÄHRUNG", "USD", "EUR", g_settings.currency == 0, on_cur);
+    toggle_tile(&T_alarm, s_cfg, xs[1], ys[0], "PREISALARM", "EIN", "AUS", g_settings.alarm_on, on_alarm);
+    s_rot_val = stepper_tile(s_cfg, xs[0], ys[1], "SEITENWECHSEL", 0);
+    s_range_val = stepper_tile(s_cfg, xs[1], ys[1], "CHART", 2);
+    toggle_tile(&T_night, s_cfg, xs[0], ys[2], "NACHTMODUS", "EIN", "AUS", g_settings.night_on, on_night);
+    toggle_tile(&T_regie, s_cfg, xs[1], ys[2], "REGIE", "EIN", "AUS", g_settings.regie_on, on_regie);
     bottom_bar(s_cfg, 0, false);
     lv_obj_add_flag(s_cfg, LV_OBJ_FLAG_HIDDEN);
 
@@ -3100,19 +3175,19 @@ static void build_overlays(void)
     s_menu = rect(lv_scr_act(), 0, 0, W, H, C_BG);
     lv_obj_clear_flag(s_menu, LV_OBJ_FLAG_EVENT_BUBBLE);
     const char *const *names = DECK_CARD_NAMES;
-    // 3 Spalten × 5 Reihen, angeordnet nach der eingestellten Reihenfolge (menu_layout)
+    // 2 Spalten × 7 Reihen, angeordnet nach der eingestellten Reihenfolge (menu_layout)
     for (int i = 0; i < DECK_CARDS; i++) {
         lv_obj_t *b = panel(s_menu, 0, 0, MENU_TW, MENU_TH);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_set_style_bg_color(b, lv_color_hex(0x111111), LV_STATE_PRESSED);
-        s_menu_num[i] = txt(b, 144, &font_m12, C_TEXT3, "", 'l', 12, 18);
-        s_menu_name[i] = txt(b, 144, &font_g20, C_TEXT, names[i], 'l', 12, 40);
+        s_menu_num[i] = txt(b, MENU_TW, &font_m12, C_TEXT3, "", 'l', 12, 18);
+        s_menu_name[i] = txt(b, MENU_TW, &font_g20, C_TEXT, names[i], 'l', 12, 42);
         lv_obj_add_event_cb(b, menu_item_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i); // nicht nach dem Ziehen
         lv_obj_add_event_cb(b, menu_drag_cb, LV_EVENT_ALL, (void *)(intptr_t)i);
         s_menu_tile[i] = b;
         // Schalter: Karte ein/aus
-        lv_obj_t *sw = rect(b, 144 - 12 - 34, 7, 34, 18, C_LINE);
+        lv_obj_t *sw = rect(b, MENU_TW - 12 - 34, 7, 34, 18, C_LINE);
         lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, 0);
         lv_obj_add_flag(sw, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(sw, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -3172,9 +3247,7 @@ static int64_t s_rg_until;
 static lv_obj_t *pill_create(lv_obj_t **lbl, lv_color_t dot, lv_color_t border)
 {
     lv_obj_t *p = rect(lv_scr_act(), 0, 0, 60, 24, C_BG);
-    lv_obj_set_style_radius(p, 12, 0);
-    lv_obj_set_style_border_width(p, 1, 0);
-    lv_obj_set_style_border_color(p, border, 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0); // Hochformat: schlichte Zeile im freien Streifen über den Überschriften
     lv_obj_clear_flag(p, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(rect(p, 10, 9, 5, 5, dot), LV_OBJ_FLAG_CLICKABLE);
     *lbl = cap(p, 60, "", 'l', 22, 16);
@@ -3204,7 +3277,7 @@ static void regie_show(const regie_hit_t *h)
     if (h->ev == RG_SHARE && !card_on(card)) card = 10; // ohne Lotterie-Karte: Bitaxe
     if (!card_on(card)) return;
     if (card != s_cur) note_jump(card);
-    pill_show(s_rg, s_rg_lbl, h->text, W / 2, H - 52);
+    pill_show(s_rg, s_rg_lbl, h->text, W / 2, -3);
     lv_obj_fade_in(s_rg, 250, 0);
     s_rg_until = esp_timer_get_time() / 1000 + 6000;
 }
@@ -3253,7 +3326,7 @@ static void stale_tick(deck_data_t *d)
     if (net_state() == NET_CONNECTED) offline_since = 0;
     else if (!offline_since) offline_since = ms;
     char b[32] = "";
-    if (age >= 0 && !s_booting && !overlay_open() && !s_animating && !SW.drag) {
+    if (age >= 0 && !s_booting && !overlay_open() && !s_animating && !SW.drag && !s_rg_until) { // Regie hat Vorrang
         if (offline_since && ms - offline_since > 20000) strlcpy(b, "KEIN WLAN", sizeof(b));
         else if (never) strlcpy(b, ms > 90000 ? "KEINE DATEN" : "", sizeof(b));
         else if (age > limit) {
@@ -3269,7 +3342,7 @@ static void stale_tick(deck_data_t *d)
     bool hidden = lv_obj_has_flag(s_stale, LV_OBJ_FLAG_HIDDEN);
     if (!b[0]) {
         if (!hidden) lv_obj_add_flag(s_stale, LV_OBJ_FLAG_HIDDEN);
-    } else if (hidden || strcmp(lv_label_get_text(s_stale_lbl), b)) pill_show(s_stale, s_stale_lbl, b, 214, 13);
+    } else if (hidden || strcmp(lv_label_get_text(s_stale_lbl), b)) pill_show(s_stale, s_stale_lbl, b, W / 2, -3);
 }
 
 // Akzentfarbe aus der Liste setzen (nur die Werte; beim Start vor dem Aufbau der Oberfläche)
@@ -3337,6 +3410,7 @@ void ui_settings_changed(void) { s_settings_dirty = true; }
 // Einstellungen von der Browser-Seite übernehmen, ohne Neustart (läuft im Takt der Oberfläche)
 static void settings_apply(void)
 {
+    board_set_flip(g_settings.flip);
     accent_apply(g_settings.accent);
     clock_style_apply();
     if (!card_on(s_cur)) car_jump(card_step(s_cur, 1), false);
@@ -3396,6 +3470,66 @@ static lv_img_dsc_t *snap_take(lv_obj_t *obj)
     if (!s_snap_buf || lv_snapshot_take_to_buf(obj, LV_IMG_CF_TRUE_COLOR, &s_snap_dsc, s_snap_buf, W * H * 2) != LV_RES_OK) return NULL;
     return &s_snap_dsc;
 }
+// Layout-Prüfung: sichtbare Texte einer Karte, die sich überlappen oder über den Rand ragen, als „LAY …“
+// ausgeben (tools/snapshots.py schreibt sie nach layout.txt). Kästen 2 px kleiner, weil Zeilenhöhen
+// über die Glyphen hinausreichen.
+static bool lay_visible(lv_obj_t *o)
+{
+    for (; o; o = lv_obj_get_parent(o))
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_style_opa(o, 0) < 10) return false;
+    return true;
+}
+
+static int lay_collect(lv_obj_t *o, lv_obj_t **out, int n, int max)
+{
+    uint32_t cnt = lv_obj_get_child_cnt(o);
+    for (uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        if (lv_obj_check_type(c, &lv_label_class)) {
+            const char *t = lv_label_get_text(c);
+            if (n < max && t && t[0] && lay_visible(c) && lv_obj_get_style_text_opa(c, 0) > 10) out[n++] = c;
+        } else n = lay_collect(c, out, n, max);
+    }
+    return n;
+}
+
+// Textbreite ohne Farbcodes; Kasten eines Labels mit automatischer Breite auf den Text kürzen
+static void lay_box(lv_obj_t *l, lv_area_t *a)
+{
+    lv_obj_get_coords(l, a);
+    if (lv_label_get_long_mode(l) == LV_LABEL_LONG_WRAP || lv_label_get_long_mode(l) == LV_LABEL_LONG_DOT) return;
+    lv_point_t sz;
+    const lv_font_t *f = lv_obj_get_style_text_font(l, 0);
+    lv_txt_get_size(&sz, lv_label_get_text(l), f, lv_obj_get_style_text_letter_space(l, 0), lv_obj_get_style_text_line_space(l, 0),
+                    LV_COORD_MAX, lv_label_get_recolor(l) ? LV_TEXT_FLAG_RECOLOR : LV_TEXT_FLAG_NONE);
+    lv_text_align_t al = lv_obj_get_style_text_align(l, 0);
+    int w = a->x2 - a->x1 + 1;
+    if (sz.x < w) {
+        if (al == LV_TEXT_ALIGN_CENTER) a->x1 += (w - sz.x) / 2;
+        else if (al == LV_TEXT_ALIGN_RIGHT) a->x1 += w - sz.x;
+        a->x2 = a->x1 + sz.x - 1;
+    }
+}
+
+static void lay_check(lv_obj_t *root, int sid)
+{
+    static lv_obj_t *ls[80];
+    int n = lay_collect(root, ls, 0, 80);
+    n = lay_collect(s_rg, ls, n, 80);    // Einblendungen über den Karten
+    n = lay_collect(s_stale, ls, n, 80);
+    for (int i = 0; i < n; i++) {
+        lv_area_t a;
+        lay_box(ls[i], &a);
+        if (a.x1 < 0 || a.x2 >= W || a.y1 < 0 || a.y2 >= H) printf("LAY %d RAND „%.40s“ %d,%d–%d,%d\n", sid, lv_label_get_text(ls[i]), a.x1, a.y1, a.x2, a.y2);
+        for (int k = i + 1; k < n; k++) {
+            lv_area_t b;
+            lay_box(ls[k], &b);
+            if (a.x1 < b.x2 - 1 && b.x1 < a.x2 - 1 && a.y1 + 2 < b.y2 - 2 && b.y1 + 2 < a.y2 - 2)
+                printf("LAY %d UEBER „%.30s“ / „%.30s“\n", sid, lv_label_get_text(ls[i]), lv_label_get_text(ls[k]));
+        }
+    }
+}
+
 // Screenshot-Modus: nach dem Laden der Live-Daten jede Karte (+ Einstellungen, Menü) über USB ausgeben
 static void bench_cb(lv_timer_t *t)
 {
@@ -3484,6 +3618,8 @@ static void bench_cb(lv_timer_t *t)
             : k >= 4                    ? 50 + k - 4
             : k >= 0                    ? 30 + k
                                         : idx;
+        if (idx < N_TILES) lay_check(s_card[idx], sid);
+        else if (idx <= N_TILES + 1) lay_check(idx == N_TILES ? s_cfg : s_menu, sid);
         snap = snap_take(lv_scr_act());
         if (!snap) { printf("SNAPERR %d\n", sid); idx++; wait = 0; return; }
         if (k >= 4 && k < 4 + NIGHT_COLORS) {
@@ -3549,7 +3685,9 @@ static void bench_cb(lv_timer_t *t)
 // Startvorgang (Display, WLAN, Bitaxe, Kurs, Block). Ein Tippen überspringt ihn.
 #define BOOT_MAX_MS 45000 // höchstens so lange, falls etwas nicht lädt
 #define BC 8 // Mosaik-Zelle
-#define BOOT_BAND 11                                 // Reihen des Mosaiks oben (darunter der Text)
+#define BOOT_COLS (W / BC)                           // Mosaik: 40 × 60 Zellen (Hochformat)
+#define BOOT_ROWS (H / BC)
+#define BOOT_BAND 16                                 // Reihen des Mosaiks oben (darunter der Text)
 #define BOOT_FALL 480                                // Fallzeit einer Zelle (ms)
 #define BOOT_STEP 60                                 // Versatz je Reihe: die unteren landen zuerst
 #define BOOT_FALL_END ((BOOT_BAND + 1) * BOOT_STEP + 420 + BOOT_FALL) // bis dahin sind alle gelandet
@@ -3559,8 +3697,8 @@ static struct {
     lv_timer_t *tm;
     int64_t t0;
     bool closing;
-    uint8_t target[60 * 40]; // Ziel-Helligkeit je Zelle
-    uint8_t cur[60 * 40];
+    uint8_t target[BOOT_COLS * BOOT_ROWS]; // Ziel-Helligkeit je Zelle
+    uint8_t cur[BOOT_COLS * BOOT_ROWS];
 } BS;
 
 static void boot_fade_exec(void *var, int32_t v) { lv_obj_set_style_opa(var, (lv_opa_t)v, 0); }
@@ -3606,7 +3744,7 @@ static void boot_tick(lv_timer_t *t)
 {
     if (!BS.scr || BS.closing) return;
     int64_t ms = esp_timer_get_time() / 1000 - BS.t0;
-    const int cols = 60, rows = 40;
+    const int cols = BOOT_COLS, rows = BOOT_ROWS;
     bool dirty = false;
     if (ms < BOOT_FALL_END + 66) {
         // Mosaik: jede Zelle fällt von oben auf ihren Platz (schneller werdend), die unteren Reihen zuerst
@@ -3675,7 +3813,7 @@ static void boot_tick(lv_timer_t *t)
     if (st == NET_PORTAL) {
         if (ms > 3000) { boot_close(); return; } // Einrichtung öffnet sich
     }
-    if (ms > 2400) boot_row(0, "480 × 320 · LVGL 8.4", true);
+    if (ms > 2400) boot_row(0, "320 × 480 · LVGL 8.4", true);
     if (st == NET_CONNECTED && net_time_valid()) { ok[1] = true; snprintf(b, sizeof(b), "%s · %s", g_settings.wifi_ssid, ip); }
     else snprintf(b, sizeof(b), st == NET_CONNECTED ? "Uhrzeit …" : "verbinde …");
     if (ms > 2900) boot_row(1, b, ok[1]);
@@ -3745,30 +3883,30 @@ static void build_boot(void)
     lv_obj_add_event_cb(BS.scr, boot_tap_cb, LV_EVENT_CLICKED, NULL);
     canvas_create(&BS.mos, BS.scr, 0, 0, W, H);
     // Zielbild: ein Band oben, ganz oben dicht und hell, nach unten ausfransend; darunter der Text
-    for (int r = 0; r < 40; r++)
-        for (int c = 0; c < 60; c++) {
+    for (int r = 0; r < BOOT_ROWS; r++)
+        for (int c = 0; c < BOOT_COLS; c++) {
             uint32_t h = hash2(c + 101, r + 37);
-            float x = c / 59.0f, y = r / (float)BOOT_BAND; // y: 0 = oben … 1 = Unterkante des Bands
+            float x = c / (float)(BOOT_COLS - 1), y = r / (float)BOOT_BAND; // y: 0 = oben … 1 = Unterkante des Bands
             float dens = r > BOOT_BAND ? 0 : 1.25f - y * 1.25f + 0.12f * sinf(x * 9.0f + 1.3f);
             int v = 0;
             if ((h % 1000) / 1000.0f < dens) v = 0x14 + (int)((h >> 10) % 0x30) + (int)((1 - y) * 0x24);
             if (v && (h % 61) == 0) v = 255; // vereinzelte pinke Zellen
-            BS.target[r * 60 + c] = v;
+            BS.target[r * BOOT_COLS + c] = v;
         }
-    BS.sub = cap(BS.scr, W, "BITCOIN DISPLAY", 'l', MX, 104);
-    BS.word = tight(txt(BS.scr, W, &font_g50, C_TEXT, "Satoshi Deck", 'l', MX - 2, 158), 2);
-    BS.ver = txt(BS.scr, W, &font_m12, C_TEXT3, "", 'l', MX, 182);
+    BS.sub = cap(BS.scr, W, "BITCOIN DISPLAY", 'l', MX, 168);
+    BS.word = tight(txt(BS.scr, W, &font_g50, C_TEXT, "Satoshi Deck", 'l', MX - 2, 222), 2);
+    BS.ver = txt(BS.scr, W, &font_m12, C_TEXT3, "", 'l', MX, 246);
     lv_label_set_text_fmt(BS.ver, "v.%s", deck_version());
     static const char *names[5] = {"DISPLAY", "WLAN", "BITAXE", "KURS", "BLOCK"};
     for (int i = 0; i < 5; i++) {
-        int y = 212 + i * 16;
+        int y = 300 + i * 20;
         BS.row_d[i] = rect(BS.scr, MX, y - 7, 5, 5, C_LINE);
         lv_obj_set_style_radius(BS.row_d[i], 1, 0);
         cap(BS.scr, W, names[i], 'l', MX + 14, y);
         BS.row_v[i] = txt(BS.scr, W, &font_m12, C_TEXT3, "", 'l', MX + 90, y);
     }
     for (int i = 0; i < 55; i++) {
-        BS.cells[i] = rect(BS.scr, MX + i * 8, 302, 6, 4, C_LINE);
+        BS.cells[i] = rect(BS.scr, MX + (i % 28) * 10, 438 + (i / 28) * 10, 8, 4, C_LINE); // zwei Reihen
         lv_obj_set_style_radius(BS.cells[i], 1, 0);
     }
     lv_obj_set_style_text_opa(BS.word, 0, 0);

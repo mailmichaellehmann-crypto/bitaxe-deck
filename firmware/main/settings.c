@@ -119,6 +119,7 @@ void settings_load(void)
     get_u8(h, "clk", &g_settings.clock_style);
     get_u8(h, "news", &g_settings.news_src);
     get_u8(h, "acc", &g_settings.accent);
+    b = g_settings.flip; get_u8(h, "flip", &b); g_settings.flip = b;
     get_u8(h, "range", &g_settings.chart_range);
     get_u8(h, "bright", &g_settings.brightness);
     get_u8(h, "cstyle", &g_settings.chart_style);
@@ -184,6 +185,7 @@ void settings_save(void)
     nvs_set_u8(h, "clk", g_settings.clock_style);
     nvs_set_u8(h, "news", g_settings.news_src);
     nvs_set_u8(h, "acc", g_settings.accent);
+    nvs_set_u8(h, "flip", g_settings.flip);
     nvs_set_u8(h, "range", g_settings.chart_range);
     nvs_set_u8(h, "bright", g_settings.brightness);
     nvs_set_u8(h, "cstyle", g_settings.chart_style);

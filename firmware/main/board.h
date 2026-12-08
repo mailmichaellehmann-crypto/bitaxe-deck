@@ -3,10 +3,11 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define LCD_H_RES 480 // Querformat
-#define LCD_V_RES 320
+#define LCD_H_RES 320 // Hochformat
+#define LCD_V_RES 480
 
 esp_err_t board_init(void);      // Display, Touch, LVGL, LVGL-Task
+void board_set_flip(bool flip);  // Bild und Touch um 180° drehen (USB-Buchse oben statt unten); auch im Betrieb
 bool board_lvgl_lock(int timeout_ms);
 void board_lvgl_unlock(void);
 void board_set_brightness(int pct); // 0..100 %

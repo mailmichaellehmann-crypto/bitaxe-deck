@@ -24,7 +24,9 @@ while time.time() < end and done < (int(sys.argv[4]) if len(sys.argv) > 4 else 9
     *lines, buf = buf.split(b'\n')
     for ln in lines:
         ln = ln.strip()
-        if ln.startswith(b'SNAP '):
+        if ln.startswith(b'LAY '):  # Layout-Prüfung der Firmware: Überlappungen und Text außerhalb
+            open(os.path.join(outdir, 'layout.txt'), 'a').write(ln[4:].decode(errors='replace') + '\n')
+        elif ln.startswith(b'SNAP '):
             _, i, w, h = ln.split(); cur = (int(i), int(w), int(h)); rows = {}
         elif ln.startswith(b'R') and cur and b' ' in ln:
             k, data = ln[1:].split(b' ', 1)
