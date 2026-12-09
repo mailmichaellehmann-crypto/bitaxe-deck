@@ -346,7 +346,7 @@ static struct { tween_t px; lv_obj_t *cur, *chg, *alt, *time, *hilo; canvas_t mo
 static struct { tween_t usd, eur; lv_obj_t *chg_usd, *chg_eur, *time, *sats[2]; } B;                    // USD/EUR
 static struct { lv_obj_t *cur, *chg, *range_lbl, *range, *xlab[5], *msg; tween_t px; } C;      // Chart
 static struct { lv_obj_t *height, *age, *pool, *halving, *reward; } D;                                      // Block
-static struct { lv_obj_t *fee[3], *fiat[3], *height, *sats, *sats_t; } E;                    // Gebühren
+static struct { lv_obj_t *fee[3], *unit[3], *fiat[3], *height, *sats, *sats_t; } E;                    // Gebühren
 static struct { lv_obj_t *chg, *cells[55], *blocks, *pct; } F;                               // Difficulty
 static struct { lv_obj_t *time, *date, *trend, *tile; } G;                                         // Uhr
 static struct { lv_obj_t *title, *status, *dot, *hash, *unit, *legend, *cells[55], *val[3]; } HB; // Bitaxe
@@ -823,10 +823,10 @@ static void build_block(lv_obj_t *t)
     static const char *rn[4] = {"LETZTER BLOCK", "POOL", "BIS ZUM HALVING", "BELOHNUNG DANACH"};
     lv_obj_t **vals[4] = {&D.age, &D.pool, &D.halving, &D.reward};
     for (int i = 0; i < 4; i++) {
-        int y = 160 + i * 74;
+        int y = 158 + i * 80;
         rect(t, MX, y, W - 2 * MX, 1, C_LINE);
         cap(t, W, rn[i], 'l', MX, y + 28);
-        *vals[i] = tight(txt(t, W, &font_g26, C_TEXT, "–", 'r', W - MX, y + 58), 1);
+        *vals[i] = tight(txt(t, W, &font_g36, C_TEXT, "–", 'r', W - MX, y + 66), 1);
     }
 }
 
@@ -834,21 +834,22 @@ static void build_block(lv_obj_t *t)
 static void build_fees(lv_obj_t *t)
 {
     cap(t, W, "TRANSAKTIONSGEBÜHR", 'l', MX, 30);
-    static const char *pn[3] = {"NIEDRIG", "MITTEL", "HOCH"};
-    int w = W - 2 * MX;
-    for (int i = 0; i < 3; i++) { // untereinander: Bezeichnung und Betrag rechts, Gebühr groß links
-        lv_obj_t *p = panel(t, MX, 44 + i * 96, w, 90);
-        cap(p, w, pn[i], 'l', 14, 22);
-        E.fee[i] = tight(txt(p, w, &font_g50, C_TEXT, "–", 'l', 12, 78), 2);
-        txt(p, w, &font_m14, C_TEXT2, "sat/vB", 'r', w - 14, 22);
-        E.fiat[i] = txt(p, w, &font_m16, C_TEXT, "", 'r', w - 14, 76);
+    static const char *pn[3] = {"NIEDRIG · ~1 STD.", "MITTEL · ~30 MIN.", "HOCH · NÄCHSTER BLOCK"};
+    // untereinander wie bei „Block“: Linie, Bezeichnung, Gebühr groß mit Einheit, rechts der Betrag
+    for (int i = 0; i < 3; i++) {
+        int y = 46 + i * 100;
+        rect(t, MX, y, W - 2 * MX, 1, C_LINE);
+        cap(t, W, pn[i], 'l', MX, y + 28);
+        E.fee[i] = tight(txt(t, W, &font_g72, i == 2 ? C_PINK : C_TEXT, "–", 'l', MX - 4, y + 90), 3);
+        E.unit[i] = txt(t, W, &font_m14, C_TEXT2, "sat/vB", 'l', 0, y + 90);
+        E.fiat[i] = txt(t, W, &font_m16, C_TEXT, "", 'r', W - MX, y + 90);
     }
-    lv_obj_t *p1 = panel(t, MX, 334, w, 66);
-    cap(p1, w, "BLOCKHÖHE", 'l', 14, 22);
-    E.height = tight(txt(p1, w, &font_g36, C_TEXT, "–", 'r', w - 12, 54), 1);
-    lv_obj_t *p2 = panel(t, MX, 406, w, 66);
-    E.sats_t = cap(p2, w, "SATS / 1 USD", 'l', 14, 22);
-    E.sats = tight(txt(p2, w, &font_g36, C_TEXT, "–", 'r', w - 12, 54), 1);
+    // unten zwei Werte nebeneinander wie bei „Difficulty“
+    rect(t, MX, 356, W - 2 * MX, 1, C_LINE);
+    cap(t, W, "BLOCKHÖHE", 'l', MX, 392);
+    E.height = tight(txt(t, W, &font_g36, C_TEXT, "–", 'l', MX - 1, 438), 1);
+    E.sats_t = cap(t, W, "SATS / 1 USD", 'r', W - MX, 392);
+    E.sats = tight(txt(t, W, &font_g36, C_TEXT, "–", 'r', W - MX, 438), 1);
 }
 
 // 55 Kästchen als Fortschrittsanzeige: 11 je Reihe, Kantenlänge size, Abstand pitch, von links oben
@@ -1724,7 +1725,8 @@ static void build_cost(lv_obj_t *t)
 #define HG_COLS (W / HG_CELL)
 #define HG_ROWS (H / HG_CELL)
 #define HG_GRAINS 4
-#define HG_FREE 5                        // oberste Reihen bleiben frei (Überschrift)
+#define HG_FREE 28                       // obere Reihen bleiben frei (Überschrift, Zahl, Datum)
+#define HG_TOP (HG_FREE * HG_CELL)       // dort beginnt der Raum für den Sand; Körner fallen erst ab hier
 static canvas8_t HGC;
 static struct {
     lv_obj_t *head, *num, *sub, *reward, *pct, *grain[HG_GRAINS], *drop;
@@ -1788,13 +1790,14 @@ static void hg_grain_go(lv_obj_t *g, int delay)
 {
     int q = rand() % HG_COLS, y1 = hg_surface(q);
     if (y1 < 0) y1 = 0;
-    lv_obj_set_pos(g, q * HG_CELL, -HG_CELL);
+    if (y1 < HG_TOP) y1 = HG_TOP;
+    lv_obj_set_pos(g, q * HG_CELL, HG_TOP - HG_CELL);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g);
     lv_anim_set_exec_cb(&a, hg_y);
-    lv_anim_set_values(&a, -HG_CELL, y1);
-    lv_anim_set_time(&a, 500 + y1 * 3);
+    lv_anim_set_values(&a, HG_TOP - HG_CELL, y1);
+    lv_anim_set_time(&a, 400 + (y1 - HG_TOP) * 4);
     lv_anim_set_delay(&a, delay);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in); // schneller werdend
     lv_anim_set_ready_cb(&a, hg_grain_ready);
@@ -1811,13 +1814,13 @@ static void hg_drop_ready(lv_anim_t *a)
 static void hg_drop(void)
 {
     int q = HG.drop_col;
-    lv_obj_set_pos(HG.drop, q * HG_CELL, -HG_CELL);
+    lv_obj_set_pos(HG.drop, q * HG_CELL, HG_TOP - HG_CELL);
     lv_obj_clear_flag(HG.drop, LV_OBJ_FLAG_HIDDEN);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, HG.drop);
     lv_anim_set_exec_cb(&a, hg_y);
-    lv_anim_set_values(&a, -HG_CELL, hg_surface(q) > 0 ? hg_surface(q) : 0);
+    lv_anim_set_values(&a, HG_TOP - HG_CELL, hg_surface(q) > HG_TOP ? hg_surface(q) : HG_TOP);
     lv_anim_set_time(&a, 1300);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
     lv_anim_set_ready_cb(&a, hg_drop_ready);
@@ -1862,11 +1865,11 @@ static void update_halving(deck_data_t *d)
         time_t t = time(NULL) + (time_t)secs;
         struct tm tm;
         localtime_r(&t, &tm);
-        snprintf(when, sizeof(when), " · ca. %s %d", mon[tm.tm_mon], tm.tm_year + 1900);
+        snprintf(when, sizeof(when), "ca. %s %d · ", mon[tm.tm_mon], tm.tm_year + 1900);
     }
     fmt_de(n, sizeof(n), next, 0);
     fmt_de(n2, sizeof(n2), secs / 86400, 0);
-    snprintf(b, sizeof(b), "bis Block %s%s · in %s Tagen", n, when, n2);
+    snprintf(b, sizeof(b), "bis Block %s\n%sin %s Tagen", n, when, n2);
     lv_label_set_text(HG.sub, b);
     double sub = 50.0 / pow(2, h / 210000);
     fmt_de(n, sizeof(n), sub, 4);
@@ -1881,11 +1884,9 @@ static void update_halving(deck_data_t *d)
     int asc14 = font_m14.line_height - font_m14.base_line;
     int full = HG.colh[HG_COLS - 1], top_full = H - full * HG_CELL;   // Oberkante der vollen Reihen
     int top_part = H - HG.colh[0] * HG_CELL;                          // Oberkante der angefangenen Reihe
-    int sub_base = 146;                                               // unter der großen Zahl …
-    if (sub_base + 10 > top_part) sub_base = H - 14;                  // … oder ganz unten im Sand
-    lv_obj_align(HG.sub, LV_ALIGN_TOP_LEFT, MX, sub_base - asc14);
-    int pct_base = top_full + 26;                                     // knapp unter der Kante im Sand
-    if (pct_base > H - 34) pct_base = top_part - 12;                  // wenig Sand: darüber
+    lv_obj_align(HG.sub, LV_ALIGN_TOP_LEFT, MX, 146 - asc14);         // zwei Zeilen unter der großen Zahl
+    int pct_base = top_part - 12;                                     // knapp über der Kante des Sands …
+    if (pct_base < HG_TOP + 20) pct_base = top_full + 26;            // … fast voll: in den Sand
     lv_obj_align(HG.pct, LV_ALIGN_TOP_RIGHT, -MX, pct_base - asc14);
     hg_draw();
 }
@@ -2077,14 +2078,13 @@ static void update_price(deck_data_t *d)
     double px = g_settings.currency ? d->eur : d->usd, pchg = g_settings.currency ? d->chg24_eur : d->chg24;
     fit_big(A.px.lbl, px, MX - 5, 146);
     fit_big(B.usd.lbl, d->usd, MX - 5, 138);
-    fit_big(B.eur.lbl, d->eur, MX - 5, 318);
+    fit_big(B.eur.lbl, d->eur, MX - 5, 338);
     tween_to(&A.px, px);
     tween_to(&B.usd, d->usd);
     tween_to(&B.eur, d->eur);
     tween_to(&C.px, px);
     snprintf(b, sizeof(b), "BTC / %s", settings_cur());
     lv_label_set_text(A.cur, b);
-    snprintf(b, sizeof(b), "BTC / %s · %s", settings_cur(), RANGE_NAMES[g_settings.chart_range]);
     lv_label_set_text(C.cur, b);
     set_change(A.chg, pchg, "  24H");
     fmt_de(n, sizeof(n), g_settings.currency ? d->usd : d->eur, 0);
@@ -2120,7 +2120,7 @@ static void update_chart(deck_data_t *d)
     char b[48], n[24];
     double chg = (d->chart_last - d->chart_first) / d->chart_first * 100;
     set_change(C.chg, chg, "");
-    snprintf(b, sizeof(b), "BTC / %s · %s", settings_cur(), RANGE_NAMES[d->chart_range]);
+    snprintf(b, sizeof(b), "BTC / %s", settings_cur()); // Zeitraum steht im Knopf daneben
     lv_label_set_text(C.cur, b);
     lv_label_set_text(C.range_lbl, RANGE_NAMES[d->chart_range]);
     double pad = (d->chart_max - d->chart_min) * 0.12;
@@ -2219,6 +2219,8 @@ static void update_network(deck_data_t *d)
     int fees[3] = {d->fee_hour, d->fee_half, d->fee_fast};
     for (int i = 0; i < 3; i++) {
         lv_label_set_text_fmt(E.fee[i], "%d", fees[i]);
+        lv_obj_update_layout(E.fee[i]);
+        lv_obj_set_x(E.unit[i], lv_obj_get_x(E.fee[i]) + lv_obj_get_width(E.fee[i]) + 8);
         fmt_de(n, sizeof(n), fees[i] * 140.0 / 1e8 * px, 2); // typische Transaktion ~140 vB
         snprintf(b, sizeof(b), "%s %s", n, cur_sym());
         lv_label_set_text(E.fiat[i], px > 0 ? b : "");
