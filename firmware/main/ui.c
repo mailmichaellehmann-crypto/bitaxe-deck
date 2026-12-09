@@ -414,11 +414,12 @@ static void build_dual(lv_obj_t *t)
     B.usd.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 138), 4);
     B.usd.fn = f_int;
     B.chg_usd = txt(t, W, &font_m16, C_UP, "", 'l', MX, 176);
-    rect(t, MX, 216, W - 2 * MX, 1, C_LINE);
-    cap(t, W, "BTC / EUR", 'l', MX, 250);
-    B.eur.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 318), 4);
+    rect(t, MX, 202, W - 2 * MX, 1, C_LINE);
+    // EUR-Block mit denselben Abständen wie oben (Überschrift → Preis 108 px, Preis → Änderung 38 px)
+    cap(t, W, "BTC / EUR", 'l', MX, 230);
+    B.eur.lbl = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 338), 4);
     B.eur.fn = f_int;
-    B.chg_eur = txt(t, W, &font_m16, C_UP, "", 'l', MX, 356);
+    B.chg_eur = txt(t, W, &font_m16, C_UP, "", 'l', MX, 376);
     // unten: was ein Dollar bzw. Euro in Sats ist
     static const char *sn[2] = {"SATS / 1 USD", "SATS / 1 EUR"};
     int tw = (W - 2 * MX - 6) / 2;
