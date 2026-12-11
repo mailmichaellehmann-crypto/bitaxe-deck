@@ -348,7 +348,7 @@ static struct { lv_obj_t *cur, *chg, *range_lbl, *range, *xlab[5], *msg; tween_t
 static struct { lv_obj_t *height, *age, *pool, *halving, *reward; } D;                                      // Block
 static struct { lv_obj_t *fee[3], *unit[3], *fiat[3], *height, *sats, *sats_t; } E;                    // Gebühren
 static struct { lv_obj_t *chg, *cells[55], *blocks, *pct; } F;                               // Difficulty
-static struct { lv_obj_t *time, *date, *trend, *tile; } G;                                         // Uhr
+static struct { lv_obj_t *time, *date, *trend, *day, *tile; } G;                                         // Uhr
 static struct { lv_obj_t *title, *status, *dot, *hash, *unit, *legend, *cells[55], *val[3]; } HB; // Bitaxe
 
 // ---- 0 Preis: großer Kurs, darunter der Kursverlauf als Pixel-Mosaik
@@ -395,34 +395,8 @@ static void mosaic_draw(const float *v, int n, double mn, double mx)
 }
 
 // ------------------------------------------------------------------ Auftritt einer Karte
-// Kurven und Histogramme wischen von links herein (eine Abdeckung mit leuchtender Kante gibt sie frei),
-// Kästchenraster füllen sich Zelle für Zelle. Die Karten melden ihre Teile hier an; card_enter() startet sie.
-static lv_obj_t *s_rv[N_TILES][2];      // Abdeckungen über Leinwänden
+// Kästchenraster füllen sich Zelle für Zelle, sobald ihre Karte erscheint. Die Karten melden ihr Raster hier an.
 static lv_obj_t **s_rv_cells[N_TILES];  // 55er-Kästchenraster
-
-static void rv_exec(void *o, int32_t v)
-{
-    int32_t *g = lv_obj_get_user_data(o); // Ausgangslage x, Breite
-    lv_obj_set_x(o, g[0] + v);
-    lv_obj_set_width(o, g[1] - v);
-}
-static void rv_ready(lv_anim_t *a) { lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
-
-// Abdeckung direkt nach der Leinwand anlegen: liegt über ihr, aber unter den Beschriftungen
-static void reveal_add(int card, lv_obj_t *parent, int x, int y, int w, int h)
-{
-    int32_t *g = malloc(2 * sizeof(int32_t));
-    g[0] = x;
-    g[1] = w;
-    lv_obj_t *c = rect(parent, x, y, w, h, C_BG);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_border_side(c, LV_BORDER_SIDE_LEFT, 0);
-    lv_obj_set_style_border_width(c, 2, 0);
-    lv_obj_set_style_border_color(c, C_PINK, 0);
-    lv_obj_set_user_data(c, g);
-    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
-    s_rv[card][s_rv[card][0] ? 1 : 0] = c;
-}
 
 // Kästchen nacheinander einfärben (zwei je Schritt, gut eine halbe Sekunde)
 static struct { lv_obj_t **c; lv_color_t col[55]; int i; lv_timer_t *tm; } CR;
@@ -454,25 +428,6 @@ static void cells_reveal(lv_obj_t **c)
 static void card_enter(int idx)
 {
     if (idx < 0 || idx >= N_TILES) return;
-    for (int k = 0; k < 2; k++) {
-        lv_obj_t *c = s_rv[idx][k];
-        if (!c) continue;
-        int32_t *g = lv_obj_get_user_data(c);
-        lv_anim_del(c, rv_exec);
-        lv_obj_set_x(c, g[0]);
-        lv_obj_set_width(c, g[1]);
-        lv_obj_clear_flag(c, LV_OBJ_FLAG_HIDDEN);
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, c);
-        lv_anim_set_exec_cb(&a, rv_exec);
-        lv_anim_set_values(&a, 0, g[1]);
-        lv_anim_set_time(&a, 700);
-        lv_anim_set_delay(&a, 120 + k * 80);
-        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
-        lv_anim_set_ready_cb(&a, rv_ready);
-        lv_anim_start(&a);
-    }
     if (s_rv_cells[idx]) cells_reveal(s_rv_cells[idx]);
 }
 
@@ -510,7 +465,6 @@ static void build_price(lv_obj_t *t)
     A.chg = txt(t, W, &font_m16, C_UP, "", 'l', MX, 182);
     A.alt = txt(t, W, &font_m16, C_TEXT2, "", 'r', W - MX, 182);
     canvas_create(&A.mos, t, MX, 204, W - 2 * MX, 240); // 35 × 30 Zellen
-    reveal_add(0, t, MX, 204, W - 2 * MX, 240);
     A.hilo = cap(t, W, "", 'l', MX, 466);
 }
 
@@ -604,6 +558,88 @@ static void seg_show(int idx)
     lv_obj_set_style_opa(s_seg_box, LV_OPA_COVER, 0);
     lv_obj_clear_flag(s_seg_box, LV_OBJ_FLAG_HIDDEN);
     lv_obj_fade_out(s_seg_box, 500, 1600);
+}
+
+// Feuerwerk aus Pixeln: drei Bündel steigen auf, fallen mit Schwerkraft und verglimmen
+#define FW_N 54
+static lv_obj_t *s_fw[FW_N];
+static struct { int16_t x0, y0, vx, vy; } s_fwp[FW_N];
+static void fw_exec(void *o, int32_t v) // v: 0 … 1000 über 1,7 s
+{
+    int i = (int)(intptr_t)lv_obj_get_user_data(o);
+    float t = v / 1000.0f * 1.7f;
+    lv_obj_set_pos(o, s_fwp[i].x0 + (int)(s_fwp[i].vx * t), s_fwp[i].y0 + (int)(s_fwp[i].vy * t + 260 * t * t));
+    lv_obj_set_style_opa(o, v < 650 ? LV_OPA_COVER : (lv_opa_t)(255 * (1000 - v) / 350), 0);
+}
+static void fw_start(lv_anim_t *a) { lv_obj_clear_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
+static void fw_ready(lv_anim_t *a) { lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
+static void fw_build(void)
+{
+    for (int i = 0; i < FW_N; i++) {
+        s_fw[i] = rect(lv_scr_act(), 0, 0, 5, 5, C_PINK);
+        lv_obj_clear_flag(s_fw[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_user_data(s_fw[i], (void *)(intptr_t)i);
+        lv_obj_add_flag(s_fw[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+static void fireworks(void)
+{
+    static const int16_t cx[3] = {W / 2, 84, W - 80}, cy[3] = {230, 190, 270};
+    for (int i = 0; i < FW_N; i++) {
+        int b = i % 3;
+        float ang = (float)(rand() % 628) / 100.0f, sp = 60 + rand() % 110;
+        s_fwp[i].x0 = cx[b];
+        s_fwp[i].y0 = cy[b];
+        s_fwp[i].vx = (int16_t)(cosf(ang) * sp);
+        s_fwp[i].vy = (int16_t)(sinf(ang) * sp - 150);
+        int sz = 4 + rand() % 4;
+        lv_obj_set_size(s_fw[i], sz, sz);
+        lv_obj_set_style_bg_color(s_fw[i], rand() % 4 ? C_PINK : C_TEXT, 0);
+        lv_obj_move_foreground(s_fw[i]);
+        lv_anim_del(s_fw[i], fw_exec);
+        lv_obj_add_flag(s_fw[i], LV_OBJ_FLAG_HIDDEN);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, s_fw[i]);
+        lv_anim_set_exec_cb(&a, fw_exec);
+        lv_anim_set_values(&a, 0, 1000);
+        lv_anim_set_time(&a, 1700);
+        lv_anim_set_delay(&a, b * 380);
+        lv_anim_set_start_cb(&a, fw_start);
+        lv_anim_set_ready_cb(&a, fw_ready);
+        lv_anim_start(&a);
+    }
+}
+
+// Blockpuls: bei jedem neuen Block zieht ein Lichtstreif mit Schweif oben über das Display, auf jeder Karte
+static lv_obj_t *s_bp;
+static void bp_x(void *o, int32_t v) { lv_obj_set_x(o, v); }
+static void bp_build(void)
+{
+    s_bp = rect(lv_scr_act(), -90, 0, 90, 2, C_PINK);
+    lv_obj_clear_flag(s_bp, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_grad_color(s_bp, C_BG, 0);
+    lv_obj_set_style_bg_grad_dir(s_bp, LV_GRAD_DIR_HOR, 0);
+    lv_obj_set_style_bg_main_stop(s_bp, 255, 0); // Schweif links dunkel, Kopf rechts hell
+    lv_obj_set_style_bg_grad_stop(s_bp, 0, 0);
+    lv_obj_add_flag(s_bp, LV_OBJ_FLAG_HIDDEN);
+}
+static void block_pulse(void)
+{
+    if (!s_bp) return;
+    lv_obj_move_foreground(s_bp);
+    lv_obj_clear_flag(s_bp, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_bp);
+    lv_anim_set_exec_cb(&a, bp_x);
+    lv_anim_set_values(&a, -90, W);
+    lv_anim_set_time(&a, 1100);
+    lv_anim_set_repeat_count(&a, 2);
+    lv_anim_set_repeat_delay(&a, 250);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_ready_cb(&a, fw_ready);
+    lv_anim_start(&a);
 }
 
 static int card_pos(int id)
@@ -943,7 +979,6 @@ static void build_chart(lv_obj_t *t)
     C.px.fn = f_int;
     C.chg = txt(t, W, &font_m16, C_UP, "", 'r', W - MX, 90);
     canvas_create(&CC, t, CH_X, CH_Y, CH_W, CH_H);
-    reveal_add(2, t, CH_X, CH_Y, CH_W, CH_H);
     for (int i = 0; i < 5; i++) C.xlab[i] = txt(t, W, &font_m12, C_TEXT3, "", i == 0 ? 'l' : i == 4 ? 'r' : 'c', CH_X + i * CH_W / 4, 458);
     C.msg = txt(t, W, &font_m14, C_TEXT2, "LÄDT …", 'c', W / 2, CH_Y + CH_H / 2);
     K.hi = cap(t, W, "", 'l', 0, 0);
@@ -1047,6 +1082,23 @@ static int32_t s_trend_key = INT32_MIN;   // zuletzt gezeigte 24h-Änderung (INT
 static int s_trend;                       // 24h-Kurs: +1 gestiegen, -1 gefallen, 0 unbekannt
 static lv_color_t trend_col(void) { return s_trend > 0 ? C_UP : s_trend < 0 ? C_FALL : C_TEXT3; }
 
+// Bitcoin-Gedenktage: an diesen Tagen steht auf der Uhr in der Akzentfarbe, was vor wie vielen Jahren war
+static const struct { uint8_t d, m; uint16_t y; const char *what; } BTC_DAYS[] = {
+    {31, 10, 2008, "DAS WHITEPAPER"},    {3, 1, 2009, "DER GENESIS-BLOCK"},  {9, 1, 2009, "BITCOIN V0.1"},
+    {12, 1, 2009, "DIE ERSTE TRANSAKTION"}, {22, 5, 2010, "BITCOIN PIZZA DAY"}, {28, 11, 2012, "DAS 1. HALVING"},
+    {9, 7, 2016, "DAS 2. HALVING"},     {11, 5, 2020, "DAS 3. HALVING"},    {20, 4, 2024, "DAS 4. HALVING"},
+};
+static void btc_day(const struct tm *tm, char *out, size_t len)
+{
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof(BTC_DAYS) / sizeof(BTC_DAYS[0]); i++) {
+        int yrs = tm->tm_year + 1900 - BTC_DAYS[i].y;
+        if (BTC_DAYS[i].d != tm->tm_mday || BTC_DAYS[i].m != tm->tm_mon + 1 || yrs <= 0) continue;
+        snprintf(out, len, "VOR %d JAHR%s: %s", yrs, yrs == 1 ? "" : "EN", BTC_DAYS[i].what);
+        return;
+    }
+}
+
 static void build_clock(lv_obj_t *t)
 {
     G.time = tight(txt(t, W, &font_g96, C_TEXT, "--:--", 'c', W / 2, 260), 4);
@@ -1054,6 +1106,8 @@ static void build_clock(lv_obj_t *t)
     lv_obj_set_style_text_letter_space(G.date, 2, 0);
     G.trend = txt(t, W, &font_m14, C_TEXT3, "", 'c', W / 2, 342);
     lv_obj_set_style_text_letter_space(G.trend, 1, 0);
+    G.day = cap(t, W, "", 'c', W / 2, 380);
+    lv_obj_set_style_text_color(G.day, C_PINK, 0);
     G.tile = t;
     clock_style_apply();
 }
@@ -1083,7 +1137,7 @@ static void build_clock(lv_obj_t *t)
 #define LD_GLOW 46                        // Glimmen um leuchtende Punkte
 static canvas8_t LDC;
 static struct {
-    lv_obj_t *tile, *date, *trend;
+    lv_obj_t *tile, *date, *trend, *day;
     uint8_t seg_old[4], seg_new[4];       // beleuchtete Segmente je Ziffer (Bits a … g)
     int64_t t0;                           // Start des Wechsels, 0 = ruhig
     int shown, sec, x0;
@@ -1228,6 +1282,8 @@ static void build_led(lv_obj_t *t)
     lv_obj_set_style_text_letter_space(LD.date, 2, 0);
     LD.trend = txt(t, W, &font_m14, C_TEXT3, "", 'c', W / 2, LD_Y + LD_H + 62);
     lv_obj_set_style_text_letter_space(LD.trend, 1, 0);
+    LD.day = cap(t, W, lv_label_get_text(G.day), 'c', W / 2, LD_Y + LD_H + 86);
+    lv_obj_set_style_text_color(LD.day, C_PINK, 0);
     ld_palette();
     LD.shown = -2;
     LD.sec = -1;
@@ -1245,14 +1301,14 @@ static void clock_style_apply(void)
 #endif
     bool led = style == 3;
     if (led && !LD.built) build_led(G.tile);
-    lv_obj_t *classic[3] = {G.time, G.date, G.trend};
-    for (int i = 0; i < 3; i++) {
+    lv_obj_t *classic[4] = {G.time, G.date, G.trend, G.day};
+    for (int i = 0; i < 4; i++) {
         if (led) lv_obj_add_flag(classic[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_clear_flag(classic[i], LV_OBJ_FLAG_HIDDEN);
     }
     if (LD.built) {
-        lv_obj_t *l[3] = {LDC.cv, LD.date, LD.trend};
-        for (int i = 0; i < 3; i++) {
+        lv_obj_t *l[4] = {LDC.cv, LD.date, LD.trend, LD.day};
+        for (int i = 0; i < 4; i++) {
             if (led) lv_obj_clear_flag(l[i], LV_OBJ_FLAG_HIDDEN);
             else lv_obj_add_flag(l[i], LV_OBJ_FLAG_HIDDEN);
         }
@@ -2129,7 +2185,6 @@ static void build_lottery(lv_obj_t *t)
         *vals[i] = tight(txt(t, W, &font_g36, i == 1 ? C_PINK : C_TEXT, "–", 'r', W - MX, 82 + i * 46), 1);
     }
     canvas_create(&LC, t, LT_X, LT_Y, LT_W, LT_H);
-    reveal_add(12, t, LT_X, LT_Y, LT_W, LT_H);
     static const char *ax[5] = {"1K", "1M", "1G", "1T", "1P"};
     for (int i = 0; i < 5; i++) L.axis[i] = txt(t, W, &font_m12, C_TEXT3, ax[i], 'c', 0, LT_Y + LT_H + 16);
     L.net = txt(t, W, &font_m12, C_PINK, "", 'r', W - MX, LT_Y + LT_H + 16);
@@ -2227,6 +2282,34 @@ static void set_change(lv_obj_t *l, double pct, const char *suffix)
     lv_obj_set_style_text_color(l, pct >= 0 ? C_UP : C_DOWN, 0);
 }
 
+// Runde Tausendermarke nach oben geknackt: Feuerwerk und kurze Zeile oben. Gefeiert wird jede Marke einmal;
+// erst wenn der Kurs gut 1.500 darunter fällt, gilt sie wieder als neu.
+static bool overlay_open(void);
+static bool night_window(void);
+static lv_obj_t *s_rg, *s_rg_lbl;
+static int64_t s_rg_until;
+static void pill_show(lv_obj_t *p, lv_obj_t *lbl, const char *text, int cx, int y);
+static void price_milestone(double px)
+{
+    static long mark = -1;
+    static int cur = -1;
+    if (px <= 0) return;
+    long k = (long)(px / 1000);
+    if (cur != g_settings.currency) { cur = g_settings.currency; mark = k; return; }
+    if (k > mark) {
+        mark = k;
+        if (s_booting || overlay_open() || (lv_disp_get_inactive_time(NULL) > 30000 && night_window())) return;
+        char n[24], b[48];
+        fmt_de(n, sizeof(n), k * 1000.0, 0);
+        snprintf(b, sizeof(b), "KURS ÜBER %s %s", n, cur_sym());
+        lv_obj_add_flag(s_seg_box, LV_OBJ_FLAG_HIDDEN);
+        pill_show(s_rg, s_rg_lbl, b, W / 2, -3);
+        lv_obj_fade_in(s_rg, 250, 0);
+        s_rg_until = esp_timer_get_time() / 1000 + 6000;
+        fireworks();
+    } else if (px < (mark - 1) * 1000.0 - 500) mark = k;
+}
+
 static void update_price(deck_data_t *d)
 {
     if (!d->price_ok || d->price_ver == v_price) return;
@@ -2262,6 +2345,7 @@ static void update_price(deck_data_t *d)
     snprintf(b, sizeof(b), "SATS / 1 %s", settings_cur());
     lv_label_set_text(E.sats_t, b);
     check_price_alarm(px);
+    price_milestone(px);
 }
 
 static void update_chart(deck_data_t *d)
@@ -2355,6 +2439,7 @@ static void update_network(deck_data_t *d)
         if (s_card_h && d->height > s_card_h) {
             block_anim_show(s_card_h, d->height, bi->pool, bi->tx_count, bi->reward_btc, bi->timestamp);
             hg_drop();
+            block_pulse();
             // Regie mit „Neuer Block“: für 15 s zur Karte springen und das Display wecken – nicht im Nachtmodus
             if (g_settings.regie_on && (g_settings.regie_mask & (1u << RG_BLOCK)) && card_on(CARD_NEWBLOCK) && !s_booting && !SW.down &&
                 !K.scrub && !night_window())
@@ -2486,6 +2571,10 @@ static void update_clock(void)
     snprintf(full, sizeof(full), "%s · %s", days[tm.tm_wday], dt);
     if (strcmp(lv_label_get_text(G.date), full)) {
         lv_label_set_text(G.date, full);
+        char gd[48];
+        btc_day(&tm, gd, sizeof(gd));
+        lv_label_set_text(G.day, gd);
+        if (LD.built) lv_label_set_text(LD.day, gd);
         if (LD.on) { // LED: Datum ausgeschrieben
             static const char *mon[12] = {"JANUAR", "FEBRUAR", "MÄRZ", "APRIL", "MAI", "JUNI", "JULI", "AUGUST", "SEPTEMBER", "OKTOBER", "NOVEMBER", "DEZEMBER"};
             char d2[40];
@@ -3842,6 +3931,8 @@ static void regie_show(const regie_hit_t *h)
     if (h->ev == RG_SHARE && !card_on(card)) card = 10; // ohne Lotterie-Karte: Bitaxe
     if (!card_on(card)) return;
     if (card != s_cur) note_jump(card);
+    lv_obj_add_flag(s_seg_box, LV_OBJ_FLAG_HIDDEN); // die Pille steht im selben Streifen
+    if (h->ev == RG_SHARE && strstr(h->text, "REKORD")) fireworks();
     pill_show(s_rg, s_rg_lbl, h->text, W / 2, -3);
     lv_obj_fade_in(s_rg, 250, 0);
     s_rg_until = esp_timer_get_time() / 1000 + 6000;
@@ -4533,6 +4624,8 @@ void ui_init(void)
     build_wifi();
     toast_create();
     seg_build();
+    bp_build();
+    fw_build();
     s_rg = pill_create(&s_rg_lbl, C_PINK, C_PINK);
     s_stale = pill_create(&s_stale_lbl, C_DOWN, C_LINE2);
     build_update_screen();
