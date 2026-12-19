@@ -37,7 +37,7 @@ typedef struct {
     double best_diff, session_diff;
     uint32_t shares_acc, shares_rej, uptime_s;
     int fan_pct, fan_rpm, freq, core_mv, core_mv_set, wifi_rssi;
-    char hostname[32], asic[16], version[24], pool[56], board[12];
+    char hostname[32], asic[16], version[24], pool[56], board[12], user[100]; // user = Worker beim Pool
 } miner_t;
 
 // Wetter am eingestellten Ort (Open-Meteo)

@@ -2,7 +2,7 @@
 
 Das Satoshi-Deck-Dashboard als eigenständige Firmware für das **Smart Panlee / WT32-SC01 Plus**
 (Aufdruck ZX3D50CE08S-V16, ESP32-S3, 3,5" IPS, ST7796 über 8-Bit-MCU8080, Touch FT6336U). Die Oberfläche
-läuft im **Hochformat** (320 × 480): Karten, Menü (2 × 7 Kacheln) und Einstellungen sind dafür angeordnet.
+läuft im **Hochformat** (320 × 480): Karten, Menü (2 × 8 Kacheln) und Einstellungen sind dafür angeordnet.
 Das Display holt sich die Daten selbst über WLAN, ein Rechner muss dafür nicht laufen.
 
 **Technik:** ESP-IDF 5.3 · LVGL **8.4.0** (über den Component Manager, `main/idf_component.yml`) ·
@@ -32,6 +32,8 @@ endlos im Kreis: nach der letzten kommt wieder die erste, in beide Richtungen. A
 | 12 | Mining-Kosten | aktueller Verbrauch des Bitaxe in W, Kosten pro Tag/Monat/Jahr samt kWh, Tageskosten in sats („Lotterielos“), gezählter Verbrauch heute und gesamt |
 | 13 | Share-Lotterie | jeder vom Bitaxe gefundene Hash live als Punkt im Histogramm (log. Skala) – links häufig, rechts selten, ganz rechts der Block; letzter/bester Hash, Hashes pro Minute, Abstand zum Block |
 | 14 | News | die vier neuesten Bitcoin-Schlagzeilen (Crypto Vision, Blocktrainer oder Bitcoin Magazine); zu jeder Meldung ihr Alter in Blöcken und wie sich der Kurs seitdem bewegt hat (Prozent und Mini-Kurve) |
+| 15 | Verlauf | Hashrate der letzten 7 Tage als Pixel-Mosaik mit Lücken bei Ausfällen, Durchschnitt, Hoch/Tief, Datenabdeckung, Strom, Shares (nur mit HashBoard-Link) |
+| 16 | Chronik | beste Share im Verhältnis zur Difficulty, die drei besten Shares mit Datum, letzte Ereignisse (nur mit HashBoard-Link) |
 
 Gestaltung im Stil von Strike (eigener Code): tiefschwarzer Grund, gedämpftes Weiß, Geist für große Zahlen,
 Geist Mono für Beschriftungen, feine Rahmen, Punktmatrix-Chart, Pixel-Mosaik als Kursverlauf.
@@ -143,6 +145,19 @@ zum aktuellen Kurs ergänzt). **Zeit in
 Blöcken:** Statt „vor 40 Minuten“ steht über der Schlagzeile „VOR 4 BLÖCKEN“, gezählt an den letzten
 Blöcken von mempool.space, für ältere Meldungen mit 10 Minuten je Block geschätzt; ist seit der Meldung
 noch kein Block gefunden, steht dort ein pinkes „NEU“.
+
+## HashBoard (optional)
+
+Das Deck kann die Werte des Bitaxe alle 20 Sekunden an eine eigene Firebase Realtime Database schicken – ein
+zusätzlicher ESP32 ist dafür nicht nötig. Eingetragen wird auf der Browser-Seite unter „HashBoard“ ein Link der Form
+`https://<datenbank>.firebasedatabase.app/deck/<schlüssel>`. Ab Werk ist das Feld leer, dann wird nichts übertragen.
+
+- **Senden:** `PUT <datenbank>/miner.json`. Ist der Bitaxe aus, gehen Hashrate und Leistung 0 mit; Demo-Werte nie.
+  Enthalten ist auch der Worker-Name beim Pool (meist die eigene Bitcoin-Adresse).
+- **Lesen:** alle 5 Minuten eine Zusammenfassung unter `/deck/<schlüssel>` für die Karten „Verlauf“ und „Chronik“.
+  Ohne `/deck/…` im Link wird nur gesendet.
+
+Beim ersten Eintragen schalten sich die beiden Karten ein. Unter dem Feld steht, wann zuletzt übertragen wurde.
 
 ## Regie
 

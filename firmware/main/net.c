@@ -27,6 +27,7 @@
 #include "data.h"
 #include "mdns.h"
 #include "ota.h"
+#include "hashboard.h"
 #include "regie.h"
 #include "settings.h"
 #include "ui.h"
@@ -117,7 +118,7 @@ static void html_esc(char *out, size_t len, const char *s)
 static esp_err_t root_get(httpd_req_t *req)
 {
     if (!authed(req)) return login_page(req, NULL);
-    const size_t page_len = 24576; // Seite und Bausteine im PSRAM: der Stack des Webservers ist knapp
+    const size_t page_len = 28672; // Seite und Bausteine im PSRAM: der Stack des Webservers ist knapp
     enum { WOPTS = 1600, RG = 1100, AOPT = 400, PINF = 400 };
     char *html = heap_caps_malloc(page_len, MALLOC_CAP_SPIRAM), *scratch = heap_caps_malloc(WOPTS + RG + AOPT + PINF, MALLOC_CAP_SPIRAM);
     if (!html || !scratch) {
@@ -211,6 +212,16 @@ static esp_err_t root_get(httpd_req_t *req)
     else if (w->err[0]) snprintf(wx_line, sizeof(wx_line), "<span class=acc>%s</span>", w->err);
     else snprintf(wx_line, sizeof(wx_line), "wird gesucht …");
     data_unlock();
+    char hb_line[160];
+    if (!hb_configured()) snprintf(hb_line, sizeof(hb_line), "Überträgt die Werte des Bitaxe alle 20 Sekunden und schaltet die Karten Verlauf und Chronik ein");
+    else {
+        hb_lock();
+        const hb_data_t *hb = hb_get();
+        if (hb->err[0]) snprintf(hb_line, sizeof(hb_line), "<span class=acc>%s</span>", hb->err);
+        else if (hb->sent_ms) snprintf(hb_line, sizeof(hb_line), "Zuletzt übertragen vor %d s%s", (int)((esp_timer_get_time() / 1000 - hb->sent_ms) / 1000), hb->miner_off ? " · Bitaxe nicht erreichbar" : "");
+        else snprintf(hb_line, sizeof(hb_line), "wartet auf den Bitaxe …");
+        hb_unlock();
+    }
     char ct[16];
     float c = g_settings.kwh_price * 100.0f;
     snprintf(ct, sizeof(ct), c == (int)c ? "%.0f" : "%.1f", c);
@@ -224,6 +235,9 @@ static esp_err_t root_get(httpd_req_t *req)
              "<p><small id=wst>suche Netzwerke …</small></p>"
              "<label>WLAN-Passwort</label><input name=pass type=password maxlength=64 placeholder='%s'>"
              "<label>Bitaxe – IP-Adresse</label><input name=bitaxe value='%s' placeholder='192.168.1.42' maxlength=63>"
+             "<div class=sec>HashBoard</div>"
+             "<label>Link zur eigenen Datenbank</label><input name=hb value='%s' placeholder='leer = aus' maxlength=159 autocomplete=off>"
+             "<p><small>%s</small></p>"
              "<div class=sec>Preisalarm</div>"
              "<div class=row><div style='flex:1'><label>Oberhalb (%s)</label><input name=al_hi value='%.0f' inputmode=numeric></div>"
              "<div style='flex:1'><label>Unterhalb (%s)</label><input name=al_lo value='%.0f' inputmode=numeric></div></div>"
@@ -304,7 +318,7 @@ static esp_err_t root_get(httpd_req_t *req)
              "Wetterdaten: <a href='https://open-meteo.com/'>Open-Meteo.com</a> (CC BY 4.0)</small></p>"
              "</main></body></html>",
              PAGE_HEAD, acc, notice, wopts, ssid_esc, g_settings.wifi_ssid[0] ? ";display:none" : "",
-             g_settings.wifi_pass[0] ? "unverändert lassen" : "", g_settings.bitaxe_host[0],
+             g_settings.wifi_pass[0] ? "unverändert lassen" : "", g_settings.bitaxe_host[0], g_settings.hb_url, hb_line,
              settings_cur(), g_settings.alarm_hi, settings_cur(), g_settings.alarm_lo, g_settings.night_from, g_settings.night_to, ncol, aopt,
              g_settings.flip ? "" : "selected", g_settings.flip ? "selected" : "",
              g_settings.clock_style == 3 ? "selected" : "", g_settings.clock_style == 0 ? "selected" : "",
@@ -512,7 +526,23 @@ static esp_err_t save_post(httpd_req_t *req)
             snprintf(k, sizeof(k), "c%d", i);
             if (form_field(body, k, v, sizeof(v))) m |= 1u << i;
         }
-        g_settings.card_mask = m ? m : DECK_CARDS_ALL; // mindestens eine Karte bleibt an
+        g_settings.card_mask = m ? m : DECK_CARDS_STD; // mindestens eine Karte bleibt an
+    }
+    // HashBoard-Link: nur https; beim ersten Eintragen die beiden Karten einschalten, beim Entfernen ausschalten
+    static char hb[512]; // kommt URL-kodiert an (bis zu dreimal so lang)
+    if (form_field(body, "hb", hb, sizeof(hb))) {
+        bool had = g_settings.hb_url[0] != 0;
+        char *p = hb;
+        while (*p == ' ') p++;
+        p[strcspn(p, " <>'\"&?#")] = 0;
+        bool good = !strncmp(p, "https://", 8) && strlen(p) < sizeof(g_settings.hb_url);
+        if (!p[0]) {
+            g_settings.hb_url[0] = 0;
+            if (had && (g_settings.card_mask & DECK_CARDS_STD)) g_settings.card_mask &= DECK_CARDS_STD;
+        } else if (good) {
+            strlcpy(g_settings.hb_url, p, sizeof(g_settings.hb_url));
+            if (!had) g_settings.card_mask |= DECK_CARDS_HB;
+        }
     }
     if (form_field(body, "order", v, sizeof(v)) && v[0]) { // z. B. „3,0,1,…“
         uint8_t o[DECK_CARDS];
@@ -535,6 +565,7 @@ static esp_err_t save_post(httpd_req_t *req)
     if (form_field(body, "ereset", v, sizeof(v))) data_energy_reset();
     free(body);
     settings_save();
+    hb_start(); // läuft weiter, falls schon gestartet
     bool restart = strcmp(old_ssid, g_settings.wifi_ssid) || strcmp(old_pass, g_settings.wifi_pass) || s_state != NET_CONNECTED;
     ESP_LOGI(TAG, "Einstellungen gespeichert (%s)", restart ? "Neustart" : "ohne Neustart");
     if (!restart) {

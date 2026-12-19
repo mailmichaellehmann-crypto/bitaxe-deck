@@ -1,6 +1,7 @@
 // Satoshi Deck – Bitcoin- & Bitaxe-Dashboard für das WT32-SC01 Plus (ESP32-S3, 480x320)
 #include "board.h"
 #include "data.h"
+#include "hashboard.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "net.h"
@@ -22,6 +23,7 @@ void app_main(void)
     settings_load();
     data_start(); // vor der Oberfläche: legt Sperre und Demo-Verlauf an
     shares_start();
+    hb_start();   // vor der Oberfläche: legt die Sperre für die HashBoard-Daten an
     ota_start(); // vor der Oberfläche: legt die Sperre für den Update-Status an
 
     board_set_flip(g_settings.flip);

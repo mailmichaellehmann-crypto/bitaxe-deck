@@ -993,6 +993,7 @@ static void parse_miner(miner_t *m, const cJSON *j)
     char purl[40] = "";
     jstr(j, fb ? "fallbackStratumURL" : "stratumURL", purl, sizeof(purl));
     snprintf(m->pool, sizeof(m->pool), "%s:%d", purl, (int)jnum(j, fb ? "fallbackStratumPort" : "stratumPort", 0));
+    jstr(j, fb ? "fallbackStratumUser" : "stratumUser", m->user, sizeof(m->user));
 }
 
 // Diagnose bei „Keine Verbindung“: antwortet die Bitaxe wenigstens auf Ping? (höchstens einmal pro Minute)

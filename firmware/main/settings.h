@@ -4,8 +4,10 @@
 #include <stdint.h>
 
 #define DECK_MAX_MINERS 1
-#define DECK_CARDS 14
+#define DECK_CARDS 16 // mehr passen nicht in card_mask (16 Bit)
 #define DECK_CARDS_ALL ((1u << DECK_CARDS) - 1)
+#define DECK_CARDS_HB (3u << 14) // „Verlauf“ und „Chronik“: erst mit HashBoard-Link sinnvoll
+#define DECK_CARDS_STD (DECK_CARDS_ALL & ~DECK_CARDS_HB)
 extern const char *const DECK_CARD_NAMES[DECK_CARDS];
 #define NIGHT_COLORS 6 // Farbtöne; danach als letzte Wahl „Originalfarben“
 extern const char *const NIGHT_COLOR_NAMES[NIGHT_COLORS + 1];
@@ -38,13 +40,14 @@ typedef struct {
     uint8_t brightness;  // 5..100 %
     uint8_t chart_style; // Chart-Fläche: 0 = Punkte, 1 = ohne Verlauf, 2 = Pixel (Mosaik)
     bool auto_update;    // OTA-Updates automatisch installieren
-    uint16_t card_mask;  // eingeschaltete Karten (Bit 0 = Preis … Bit 13 = News, siehe DECK_CARD_NAMES)
+    uint16_t card_mask;  // eingeschaltete Karten (Bit 0 = Preis … Bit 15 = Chronik, siehe DECK_CARD_NAMES)
     uint8_t card_order[DECK_CARDS]; // Reihenfolge beim Blättern: Kartennummern (Index in DECK_CARD_NAMES)
     char wx_place[48];   // Ort fürs Wetter: Name, Postleitzahl oder „Breite, Länge“; leer = nicht eingestellt
     bool wx_ll;          // Koordinaten aus der Ortssuche im Browser (dann ohne eigene Suche)
     float wx_lat, wx_lon;
     uint8_t news_src;    // News-Quelle: Index in NEWS_SOURCE_NAMES
     uint8_t accent;      // Akzentfarbe: Index in ACCENT_NAMES
+    char hb_url[160];    // HashBoard-Link: https://<datenbank>/deck/<schlüssel>, leer = aus
     bool flip;           // Bild um 180° gedreht (USB-Buchse oben)
 } deck_settings_t;
 

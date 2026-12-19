@@ -1,7 +1,7 @@
 // Satoshi Deck – Oberfläche für 480x320 (LVGL 8.4) im Strike-Stil
 // Karten (nach links/rechts wischen):
 //  0 Preis · 1 USD & EUR · 2 Chart · 3 Block · 4 Neuer Block · 5 Halving · 6 Gebühren · 7 Difficulty · 8 Uhr
-//  9 Wetter · 10 Bitaxe · 11 Kosten · 12 Share-Lotterie · 13 News (Reihenfolge einstellbar)
+//  9 Wetter · 10 Bitaxe · 11 Kosten · 12 Share-Lotterie · 13 News · 14 Verlauf · 15 Chronik (Reihenfolge einstellbar)
 // Gestaltung: tiefschwarzer Grund, gedämpftes Weiß, Geist für große Zahlen, Geist Mono für
 // Beschriftungen, 1-px-Rahmen, Punktmatrix-Chart, Pixel-Mosaik; eine Akzentfarbe (Standard Rosa #FFD4D4,
 // auf der Browser-Seite wählbar).
@@ -18,6 +18,7 @@
 
 #include "board.h"
 #include "data.h"
+#include "hashboard.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -67,6 +68,8 @@ static char s_acc_hex[8];                // als „RRGGBB“ für gefärbte Text
 #define CARD_NEWBLOCK 4 // Karte „Neuer Block“
 #define CARD_WEATHER 9  // Karte „Wetter“
 #define CARD_NEWS 13    // Karte „News“
+#define CARD_HISTORY 14   // Karte „Verlauf“ (HashBoard)
+#define CARD_CHRONICLE 15 // Karte „Chronik“ (HashBoard)
 #define NIGHT_BRIGHT 12 // Beleuchtung im Nachtmodus (%), schwach, aber nicht aus
 #define MX 20 // Seitenrand
 
@@ -2264,6 +2267,258 @@ static void lottery_tick(lv_timer_t *t)
     lv_anim_start(&a);
 }
 
+// ---- HashBoard: Karten „Verlauf“ (7 Tage Hashrate als Pixel-Mosaik) und „Chronik“ (beste Shares und letzte
+// Ereignisse). Die Daten kommen aus der eigenen Datenbank (hashboard.c).
+#define HV_ROWS 17
+static struct {
+    lv_obj_t *tile, *status, *dot, *avg, *unit, *sub, *day[7], *val[3], *msg;
+    canvas_t mos;
+} HV;
+static struct {
+    lv_obj_t *tile, *pct, *sub, *share[HB_TOP], *when[HB_TOP], *time[HB_EVENTS], *dot[HB_EVENTS], *ev[HB_EVENTS], *msg;
+    canvas_t bar[HB_TOP];
+} HC;
+static uint32_t v_hb = UINT32_MAX;
+
+static void build_history(lv_obj_t *t)
+{
+    HV.tile = t;
+    cap(t, W, "HASHRATE · 7 TAGE", 'l', MX, 30);
+    HV.status = txt(t, W, &font_m12, C_TEXT2, "", 'r', W - MX, 30);
+    HV.dot = rect(t, 0, 21, 7, 7, C_TEXT3);
+    lv_obj_set_style_radius(HV.dot, LV_RADIUS_CIRCLE, 0);
+    breathe(HV.dot);
+    HV.avg = tight(txt(t, W, &font_g96, C_TEXT, "–", 'l', MX - 5, 128), 4);
+    HV.unit = txt(t, W, &font_m20, C_TEXT2, "TH/s", 'l', 0, 128);
+    HV.sub = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 160);
+    canvas_create(&HV.mos, t, MX, 184, W - 2 * MX, HV_ROWS * MOS_CELL);
+    for (int i = 0; i < 7; i++) HV.day[i] = txt(t, W, &font_m12, C_TEXT3, "", 'c', MX + 20 + i * 40, 340);
+    static const char *tn[3] = {"DATEN", "STROM", "SHARES"}, *un[3] = {"%", "kWh", "in 7 Tagen"};
+    int w = (W - 2 * MX - 10) / 3;
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *p = panel(t, MX + i * (w + 5), 360, w, 96);
+        cap(p, w, tn[i], 'l', 10, 24);
+        HV.val[i] = tight(txt(p, w, &font_g26, C_TEXT, "–", 'l', 10, 60), 1);
+        txt(p, w, &font_m12, C_TEXT2, un[i], 'l', 10, 82);
+    }
+    HV.msg = txt(t, W, &font_m14, C_TEXT2, "", 'c', W / 2, 252);
+    lv_obj_set_style_text_align(HV.msg, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void build_chronicle(lv_obj_t *t)
+{
+    HC.tile = t;
+    cap(t, W, "WIE NAH WARST DU DRAN?", 'l', MX, 30);
+    HC.pct = tight(txt(t, W, &font_g72, C_PINK, "–", 'l', MX - 3, 98), 3);
+    HC.sub = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 126);
+    for (int i = 0; i < HB_TOP; i++) {
+        int y = 160 + i * 40;
+        HC.share[i] = txt(t, W, &font_m16, i ? C_TEXT : C_PINK, "", 'l', MX, y);
+        HC.when[i] = txt(t, W, &font_m12, C_TEXT3, "", 'r', W - MX, y);
+        canvas_create(&HC.bar[i], t, MX, y + 9, W - 2 * MX, 7);
+    }
+    rect(t, MX, 276, W - 2 * MX, 1, C_LINE);
+    cap(t, W, "CHRONIK", 'l', MX, 304);
+    for (int i = 0; i < HB_EVENTS; i++) {
+        int y = 334 + i * 30;
+        HC.time[i] = txt(t, W, &font_m12, C_TEXT3, "", 'l', MX, y);
+        HC.dot[i] = rect(t, MX + 51, y - 8, 7, 7, C_TEXT3);
+        lv_obj_set_style_radius(HC.dot[i], 1, 0);
+        lv_obj_add_flag(HC.dot[i], LV_OBJ_FLAG_HIDDEN);
+        HC.ev[i] = txt(t, W, &font_m14, C_TEXT, "", 'l', MX + 68, y);
+    }
+    HC.msg = txt(t, W, &font_m14, C_TEXT2, "", 'l', MX, 336);
+    lv_label_set_long_mode(HC.msg, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(HC.msg, W - 2 * MX);
+}
+
+static void fmt_span(char *o, size_t l, uint32_t s)
+{
+    if (s >= 86400) snprintf(o, l, "%u T %u STD", (unsigned)(s / 86400), (unsigned)(s % 86400 / 3600));
+    else if (s >= 3600) snprintf(o, l, "%u STD %u MIN", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+    else snprintf(o, l, "%u MIN", (unsigned)(s / 60));
+}
+
+// Was fehlt noch, damit die Karten etwas zeigen können?
+static const char *hb_hint(const hb_data_t *h)
+{
+    if (!hb_configured()) return "HashBoard-Link auf der\nBrowser-Seite eintragen";
+    if (!hb_has_key()) return "Im HashBoard-Link fehlt\nder Schlüssel (/deck/…)";
+    if (h->err[0]) return h->err;
+    return "Noch keine Daten";
+}
+
+static void history_render(const hb_data_t *h)
+{
+    char b[64], n[24];
+    bool have = h->ok && h->avg > 0;
+    fmt_de(n, sizeof(n), h->avg, 2);
+    lv_label_set_text(HV.avg, have ? n : "–");
+    lv_obj_update_layout(HV.avg);
+    lv_obj_set_x(HV.unit, lv_obj_get_x(HV.avg) + lv_obj_get_width(HV.avg) + 10);
+    // Stunden auf Säulen verteilen; Stunden ohne Daten bleiben eine Lücke
+    int cols = HV.mos.w / MOS_CELL;
+    float v[64];
+    double mn = 1e9, mx = 0;
+    for (int c = 0; c < cols && c < 64; c++) {
+        int a = c * HB_HOURS / cols, e = (c + 1) * HB_HOURS / cols, k = 0;
+        float s = 0;
+        for (int i = a; i < e; i++)
+            if (h->h[i] > 0) { s += h->h[i]; k++; }
+        v[c] = k ? s / k : 0;
+        if (k) { mn = fmin(mn, v[c]); mx = fmax(mx, v[c]); }
+    }
+    if (mx > 0) { // ruhiger Verlauf: nicht jedes Zittern auf volle Höhe strecken
+        double pad = fmax((mx - mn) * 0.6, mx * 0.06);
+        mn = fmax(0, mn - pad);
+    } else mn = 0;
+    lv_canvas_fill_bg(HV.mos.cv, C_BG, LV_OPA_COVER);
+    for (int c = 0; c < cols && c < 64; c++) {
+        int hc = v[c] > 0 ? mos_cells(v[c], mn, mx, HV_ROWS) : 0;
+        for (int r = 0; r < HV_ROWS; r++) {
+            int fb = HV_ROWS - 1 - r;
+            uint32_t q = hash2(c, r + 900);
+            lv_color_t cl = fb < hc - 1    ? gray(0x1C + 0x2A * fb / HV_ROWS + (int)(q % 0x14))
+                            : fb == hc - 1 ? (c == cols - 1 ? C_PINK : gray(0x8A + (int)(q % 0x20)))
+                            : (q % 7) == 0 ? gray(0x10)
+                                           : gray(0x08);
+            fill_box(&HV.mos, c * MOS_CELL, r * MOS_CELL, MOS_CELL - 1, MOS_CELL - 1, cl);
+        }
+    }
+    lv_obj_invalidate(HV.mos.cv);
+    static const char *const WD[7] = {"SO", "MO", "DI", "MI", "DO", "FR", "SA"};
+    for (int i = 0; i < 7; i++) {
+        time_t t = (time_t)h->ts - (time_t)(6 - i) * 86400 - 43200; // Mitte des Tagesabschnitts
+        struct tm tm;
+        localtime_r(&t, &tm);
+        lv_label_set_text(HV.day[i], have ? WD[tm.tm_wday] : "");
+        lv_obj_set_style_text_color(HV.day[i], i == 6 ? C_TEXT2 : C_TEXT3, 0);
+    }
+    double lo = 1e9, hi = 0;
+    for (int i = 0; i < HB_HOURS; i++)
+        if (h->h[i] > 0) { lo = fmin(lo, h->h[i]); hi = fmax(hi, h->h[i]); }
+    if (have) {
+        char a[16], z[16];
+        fmt_de(a, sizeof(a), hi, 2);
+        fmt_de(z, sizeof(z), lo, 2);
+        snprintf(b, sizeof(b), "Durchschnitt · H %s · T %s", a, z);
+    } else b[0] = 0;
+    lv_label_set_text(HV.sub, b);
+    fmt_de(n, sizeof(n), h->cov * 100, 0);
+    lv_label_set_text(HV.val[0], have ? n : "–");
+    fmt_de(n, sizeof(n), h->kwh, 1);
+    lv_label_set_text(HV.val[1], have ? n : "–");
+    if (h->shares >= 10000) fmt_diff(n, sizeof(n), h->shares); // „10,6 K“: sonst zu breit
+    else fmt_de(n, sizeof(n), h->shares, 0);
+    lv_label_set_text(HV.val[2], have ? n : "–");
+    lv_label_set_text(HV.msg, have ? "" : hb_hint(h));
+}
+
+static void chronicle_render(const hb_data_t *h, double net)
+{
+    char b[96], n[24];
+    double best = h->top_n ? h->top[0].diff : 0, lnet = net > 1 ? log10(net) : 14;
+    if (best > 0 && net > 0) {
+        double p = best / net * 100;
+        fmt_de(n, sizeof(n), p, p >= 10 ? 1 : p >= 1 ? 2 : p >= 0.001 ? 3 : 5);
+        snprintf(b, sizeof(b), "%s%%", n);
+        lv_label_set_text(HC.pct, b);
+        double q = net / best;
+        if (q < 1) snprintf(b, sizeof(b), "Das war ein Block!");
+        else {
+            if (q >= 1e6) { fmt_de(n, sizeof(n), q / 1e6, 1); strlcat(n, " Mio.", sizeof(n)); }
+            else fmt_de(n, sizeof(n), q, 0);
+            snprintf(b, sizeof(b), "Ein Block braucht das %s-Fache", n);
+        }
+        lv_label_set_text(HC.sub, b);
+    } else {
+        lv_label_set_text(HC.pct, "–");
+        lv_label_set_text(HC.sub, "");
+    }
+    for (int i = 0; i < HB_TOP; i++) {
+        bool on = i < h->top_n;
+        canvas_t *c = &HC.bar[i];
+        int cells = c->w / MOS_CELL, k = on && h->top[i].diff > 1 ? (int)(cells * fmin(1, log10(h->top[i].diff) / lnet) + 0.5) : 0;
+        lv_canvas_fill_bg(c->cv, C_BG, LV_OPA_COVER);
+        for (int x = 0; on && x < cells; x++)
+            fill_box(c, x * MOS_CELL, 0, MOS_CELL - 1, MOS_CELL - 1,
+                     x < k ? (i ? gray(0x50) : C_PINK_DIM) : x == cells - 1 ? C_PINK : C_LINE);
+        if (k) fill_box(c, (k - 1) * MOS_CELL, 0, MOS_CELL - 1, MOS_CELL - 1, i ? C_TEXT : C_PINK);
+        lv_obj_invalidate(c->cv);
+        if (!on) {
+            lv_label_set_text(HC.share[i], "");
+            lv_label_set_text(HC.when[i], "");
+            continue;
+        }
+        lv_label_set_text(HC.share[i], fmt_diff(n, sizeof(n), h->top[i].diff));
+        if (h->top[i].ts) {
+            time_t t = (time_t)h->top[i].ts;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            snprintf(b, sizeof(b), "%02d.%02d.%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year % 100);
+        } else strlcpy(b, "ALLZEIT", sizeof(b));
+        lv_label_set_text(HC.when[i], b);
+    }
+    time_t now = time(NULL);
+    struct tm tn;
+    localtime_r(&now, &tn);
+    for (int i = 0; i < HB_EVENTS; i++) {
+        bool on = i < h->ev_n;
+        if (on) lv_obj_clear_flag(HC.dot[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(HC.dot[i], LV_OBJ_FLAG_HIDDEN);
+        if (!on) {
+            lv_label_set_text(HC.time[i], "");
+            lv_label_set_text(HC.ev[i], "");
+            continue;
+        }
+        time_t t = (time_t)h->ev[i].ts;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        if (tm.tm_yday == tn.tm_yday && tm.tm_year == tn.tm_year) snprintf(b, sizeof(b), "%02d:%02d", tm.tm_hour, tm.tm_min);
+        else snprintf(b, sizeof(b), "%02d.%02d.", tm.tm_mday, tm.tm_mon + 1);
+        lv_label_set_text(HC.time[i], b);
+        lv_color_t col = C_TEXT2;
+        switch (h->ev[i].kind) {
+        case HB_BITAXE_RESTART: strlcpy(b, "Bitaxe neu gestartet", sizeof(b)); break;
+        case HB_DECK_RESTART: strlcpy(b, "Deck neu gestartet", sizeof(b)); break;
+        case HB_OUTAGE: fmt_span(n, sizeof(n), h->ev[i].secs); snprintf(b, sizeof(b), "Ausfall %s", n); col = C_DOWN; break;
+        case HB_HASH_LOST: strlcpy(b, "Miner ohne Hashrate", sizeof(b)); col = C_DOWN; break;
+        case HB_HASH_BACK: strlcpy(b, "Miner läuft wieder", sizeof(b)); col = C_UP; break;
+        case HB_SESSION_BEST: snprintf(b, sizeof(b), "Session-Best %s", fmt_diff(n, sizeof(n), h->ev[i].diff)); col = C_PINK_DIM; break;
+        case HB_ALLTIME_BEST: snprintf(b, sizeof(b), "Allzeit-Best %s", fmt_diff(n, sizeof(n), h->ev[i].diff)); col = C_PINK; break;
+        case HB_ERROR: strlcpy(b, "Verbindungsfehler", sizeof(b)); col = C_TEXT3; break;
+        default: strlcpy(b, "Ereignis", sizeof(b)); break;
+        }
+        lv_label_set_text(HC.ev[i], b);
+        lv_obj_set_style_bg_color(HC.dot[i], col, 0);
+    }
+    lv_label_set_text(HC.msg, h->ok ? (h->ev_n ? "" : "Noch nichts aufgezeichnet") : hb_hint(h));
+}
+
+static void update_hashboard(deck_data_t *d)
+{
+    static double net;
+    static uint8_t last_st = 0xFF;
+    hb_lock();
+    const hb_data_t *h = hb_get();
+    // Zustand der Übertragung: live, Miner aus, keine Verbindung, nicht eingerichtet
+    bool fresh = h->sent_ms && esp_timer_get_time() / 1000 - h->sent_ms < 70000;
+    uint8_t st = !hb_configured() ? 0 : fresh ? (h->miner_off ? 1 : 2) : 3;
+    if (h->ver != v_hb || fabs(net - d->difficulty) > d->difficulty * 0.001 || st != last_st) {
+        v_hb = h->ver;
+        last_st = st;
+        net = d->difficulty;
+        static const char *const ST[4] = {"AUS", "MINER AUS", "LIVE", "WARTET"};
+        lv_label_set_text(HV.status, ST[st]);
+        lv_obj_set_style_bg_color(HV.dot, st == 2 ? C_PINK : st == 1 ? C_DOWN : C_TEXT3, 0);
+        lv_obj_update_layout(HV.status);
+        lv_obj_set_x(HV.dot, lv_obj_get_x(HV.status) - 14);
+        history_render(h);
+        chronicle_render(h, net);
+    }
+    hb_unlock();
+}
+
 // ------------------------------------------------------------------ Aktualisieren
 
 static uint32_t v_price, v_chart, v_net, v_miner, v_cost, v_cost_p;
@@ -3177,11 +3432,11 @@ static void open_cfg(void)
 static lv_obj_t *s_menu_sw[DECK_CARDS], *s_menu_knob[DECK_CARDS], *s_menu_name[DECK_CARDS], *s_menu_num[DECK_CARDS];
 
 // Kartenmenü: Kachel halten und ziehen ordnet die Karten um; die anderen rücken während des Ziehens nach
-#define MENU_COLS 2                     // Hochformat: 2 Spalten × 7 Reihen
+#define MENU_COLS 2                     // Hochformat: 2 Spalten × 8 Reihen
 #define MENU_PITCH_X 142
-#define MENU_PITCH_Y 58
+#define MENU_PITCH_Y 52
 #define MENU_TW 138
-#define MENU_TH 52
+#define MENU_TH 47
 #define MENU_Y0 10
 static struct {
     bool on;
@@ -3436,19 +3691,19 @@ static void build_overlays(void)
     s_menu = rect(lv_scr_act(), 0, 0, W, H, C_BG);
     lv_obj_clear_flag(s_menu, LV_OBJ_FLAG_EVENT_BUBBLE);
     const char *const *names = DECK_CARD_NAMES;
-    // 2 Spalten × 7 Reihen, angeordnet nach der eingestellten Reihenfolge (menu_layout)
+    // 2 Spalten × 8 Reihen, angeordnet nach der eingestellten Reihenfolge (menu_layout)
     for (int i = 0; i < DECK_CARDS; i++) {
         lv_obj_t *b = panel(s_menu, 0, 0, MENU_TW, MENU_TH);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_set_style_bg_color(b, lv_color_hex(0x111111), LV_STATE_PRESSED);
-        s_menu_num[i] = txt(b, MENU_TW, &font_m12, C_TEXT3, "", 'l', 12, 18);
-        s_menu_name[i] = txt(b, MENU_TW, &font_g20, C_TEXT, names[i], 'l', 12, 42);
+        s_menu_num[i] = txt(b, MENU_TW, &font_m12, C_TEXT3, "", 'l', 12, 17);
+        s_menu_name[i] = txt(b, MENU_TW, &font_g20, C_TEXT, names[i], 'l', 12, 40);
         lv_obj_add_event_cb(b, menu_item_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i); // nicht nach dem Ziehen
         lv_obj_add_event_cb(b, menu_drag_cb, LV_EVENT_ALL, (void *)(intptr_t)i);
         s_menu_tile[i] = b;
         // Schalter: Karte ein/aus
-        lv_obj_t *sw = rect(b, MENU_TW - 12 - 34, 7, 34, 18, C_LINE);
+        lv_obj_t *sw = rect(b, MENU_TW - 10 - 34, 4, 34, 18, C_LINE);
         lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, 0);
         lv_obj_add_flag(sw, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(sw, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -4035,7 +4290,7 @@ static void restyle(lv_obj_t *o, const lv_color_t *from, const lv_color_t *to)
 // alles neu zeichnen, was Farben oder Einstellungen in Bildern und gefärbtem Text trägt
 static void redraw_all(void)
 {
-    v_price = v_chart = v_net = v_miner = v_cost = v_cost_p = v_wx = v_news = UINT32_MAX;
+    v_price = v_chart = v_net = v_miner = v_cost = v_cost_p = v_wx = v_news = v_hb = UINT32_MAX;
     s_card_h = 0;
     L.ver = 0;
     s_trend_key = INT32_MIN;
@@ -4093,6 +4348,7 @@ static void ui_timer_cb(lv_timer_t *t)
     clock_trend(d);
     update_weather(d);
     update_news(d);
+    update_hashboard(d);
     update_halving(d);
     if (ticks % 10 == 0) update_age(d);
     regie_tick(d);
@@ -4618,6 +4874,8 @@ void ui_init(void)
     build_cost(tiles[11]);
     build_lottery(tiles[12]);
     build_news(tiles[CARD_NEWS]);
+    build_history(tiles[CARD_HISTORY]);
+    build_chronicle(tiles[CARD_CHRONICLE]);
     int first = g_settings.card_order[0]; // erste Karte der Reihenfolge
     car_jump(card_on(first) ? first : card_step(first, 1), false);
     build_overlays();

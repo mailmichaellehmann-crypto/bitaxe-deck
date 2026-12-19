@@ -18,12 +18,12 @@ deck_settings_t g_settings = {
     .brightness = 80,
     .chart_style = 0,
     .auto_update = true,
-    .card_mask = DECK_CARDS_ALL,
+    .card_mask = DECK_CARDS_STD,
 };
 
 const char *const DECK_CARD_NAMES[DECK_CARDS] = {"Preis",    "USD / EUR", "Chart",      "Block", "Neuer Block", "Halving",
                                                  "Gebühren", "Difficulty", "Uhr",       "Wetter", "Bitaxe",     "Kosten",
-                                                 "Lotterie", "News"};
+                                                 "Lotterie", "News",      "Verlauf",    "Chronik"};
 // Akzentfarben: keine darf einer anderen Farbe der Oberfläche gleichen (Weiß, Grün für „gestiegen“ …),
 // weil ein Wechsel im Betrieb alle Flächen in der alten Akzentfarbe umfärbt
 const char *const ACCENT_NAMES[ACCENTS] = {"Rosa", "Bitcoin-Orange", "Gold", "Mint", "Eisblau", "Lavendel"};
@@ -93,6 +93,7 @@ void settings_load(void)
     get_str(h, "pass", g_settings.wifi_pass, sizeof(g_settings.wifi_pass));
     for (int i = 0; i < DECK_MAX_MINERS; i++) get_str(h, MINER_KEYS[i], g_settings.bitaxe_host[i], sizeof(g_settings.bitaxe_host[i]));
     get_str(h, "wx", g_settings.wx_place, sizeof(g_settings.wx_place));
+    get_str(h, "hb", g_settings.hb_url, sizeof(g_settings.hb_url));
     int32_t la, lo;
     if (nvs_get_i32(h, "wxla", &la) == ESP_OK && nvs_get_i32(h, "wxlo", &lo) == ESP_OK) {
         g_settings.wx_ll = true;
@@ -128,7 +129,7 @@ void settings_load(void)
     if (nvs_get_u16(h, "cards", &r) == ESP_OK) {
         uint8_t n = 9, v = 1;
         get_u8(h, "cardsn", &n);
-        get_u8(h, "cardsv", &v); // Stand der Kartenliste: 2 = mit Wetter, 3 = mit News
+        get_u8(h, "cardsv", &v); // Stand der Kartenliste: 2 = mit Wetter, 3 = mit News, 4 = mit Verlauf und Chronik
         // ältere Firmware: neue Karten eingeschaltet einfügen
         if (v < 2) {
             if (n < 10) r = card_insert(r, 8);  // Kosten
@@ -138,9 +139,10 @@ void settings_load(void)
             r = card_insert(r, 9);              // Wetter
         }
         if (v < 3) r |= 1u << 13; // News (neue Karten kommen ab jetzt hinten dazu)
-        g_settings.card_mask = r & DECK_CARDS_ALL;
+        if (v < 4) r &= DECK_CARDS_STD; // Verlauf und Chronik: aus, bis ein HashBoard-Link eingetragen ist
+        g_settings.card_mask = r;
     }
-    if (!g_settings.card_mask) g_settings.card_mask = DECK_CARDS_ALL;
+    if (!g_settings.card_mask) g_settings.card_mask = DECK_CARDS_STD;
     size_t ol = sizeof(g_settings.card_order);
     if (nvs_get_blob(h, "order", g_settings.card_order, &ol) != ESP_OK) ol = 0;
     settings_order_fix(g_settings.card_order, ol);
@@ -162,6 +164,7 @@ void settings_save(void)
     nvs_set_str(h, "pass", g_settings.wifi_pass);
     for (int i = 0; i < DECK_MAX_MINERS; i++) nvs_set_str(h, MINER_KEYS[i], g_settings.bitaxe_host[i]);
     nvs_set_str(h, "wx", g_settings.wx_place);
+    nvs_set_str(h, "hb", g_settings.hb_url);
     if (g_settings.wx_ll) {
         nvs_set_i32(h, "wxla", (int32_t)lroundf(g_settings.wx_lat * 1e5f));
         nvs_set_i32(h, "wxlo", (int32_t)lroundf(g_settings.wx_lon * 1e5f));
@@ -192,7 +195,7 @@ void settings_save(void)
     nvs_set_u16(h, "rot", g_settings.rotate_s);
     nvs_set_u16(h, "cards", g_settings.card_mask);
     nvs_set_u8(h, "cardsn", DECK_CARDS);
-    nvs_set_u8(h, "cardsv", 3);
+    nvs_set_u8(h, "cardsv", 4);
     nvs_set_blob(h, "order", g_settings.card_order, sizeof(g_settings.card_order));
     nvs_commit(h);
     nvs_close(h);
